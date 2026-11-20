@@ -11,11 +11,16 @@ def correr_proyecto(p):
     log = p.carpeta / "registro.txt"
     res = p.carpeta / "resultados"; res.mkdir(exist_ok=True)
 
+    ultimo = {"t": 0.0}
     def avance(clave):
         def f(x, msg=""):
-            e["etapas"][clave]["avance"] = round(float(x), 3)
-            if msg: e["etapas"][clave]["mensaje"] = msg
-            escribir_estado(p, e)
+            et = e["etapas"][clave]; x = round(float(x), 3)
+            # se escribe solo si cambia el mensaje, avanza 0,5 % o pasan 10 s (las descargas llaman miles de veces)
+            if msg == et.get("mensaje", "") and abs(x - et.get("avance", 0)) < 0.005 and time.time() - ultimo["t"] < 10:
+                return
+            et["avance"] = x
+            if msg: et["mensaje"] = msg
+            escribir_estado(p, e); ultimo["t"] = time.time()
         return f
 
     def etapa(clave, fn):

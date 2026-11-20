@@ -71,8 +71,12 @@ def nuevo_id(nombre, anio):
 # ---------------------------------------------------------------- estado
 def leer_estado(p: Proyecto):
     f = p.carpeta / "estado.json"
-    if f.exists():
-        return json.loads(f.read_text())
+    for _ in range(20):            # en Windows el archivo puede no verse un instante mientras se reemplaza
+        try:
+            return json.loads(f.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            if not f.with_suffix(".tmp").exists() and not f.exists(): break
+            time.sleep(0.1)
     return {"general": "en_cola", "etapas": {k: {"estado": "pendiente", "avance": 0.0, "mensaje": ""} for k, _ in ETAPAS},
             "inicio": None, "fin": None}
 
