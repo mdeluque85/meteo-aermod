@@ -1,0 +1,30 @@
+"""Pruebas rápidas sin WRF: coordenadas, plantillas, periodos y superficie."""
+import os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("METEO_PROYECTOS", tempfile.mkdtemp())
+from meteo import colombia, wrf
+from meteo.config import Proyecto, nuevo_id
+
+
+def test_colombia():
+    assert colombia.en_colombia(10.7268, -74.8275)          # Santo Tomás
+    assert colombia.en_colombia(4.6097, -74.0817)           # Bogotá
+    assert not colombia.en_colombia(9.0, -79.5)             # Panamá
+    lat, lon = colombia.plano_a_geo(*colombia.geo_a_plano(10.7268, -74.8275))
+    assert abs(lat - 10.7268) < 1e-6 and abs(lon + 74.8275) < 1e-6
+
+
+def test_plantilla_wps():
+    p = Proyecto("Prueba", 4.6097, -74.0817, 2024, id="p")
+    t = wrf._wps_nml(p, "2024-01-01_00:00:00", "2024-01-02_00:00:00", "ERA5PL")
+    assert "ref_lat   =  4.6097" in t and "stand_lon =  -74.0817" in t and "__" not in t
+
+
+def test_periodos():
+    per = wrf.periodos_wrf(2024)
+    assert len(per) == 12 and per[0][1].isoformat() == "2023-12-31" and per[-1][3] == 6
+    assert len(wrf.periodos_era5(2024)) == 14
+
+
+def test_id():
+    assert nuevo_id("Mina Las Dunas – Santo Tomás", 2025).startswith("Mina_Las_Dunas_Santo_Tomas_2025")

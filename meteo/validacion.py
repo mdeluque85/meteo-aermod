@@ -1,0 +1,166 @@
+"""Validación del WRF con estaciones automáticas del IDEAM (datos.gov.co) cercanas al proyecto.
+
+1. Busca las estaciones con datos del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
+2. Descarga las series y las lleva a valores horarios.
+3. Extrae el WRF (d02) en la celda de cada estación y del proyecto.
+4. Calcula sesgo, error absoluto, RMSE, IOA y r, y los compara con los criterios de desempeño
+   para terreno simple y para terreno complejo o costero.
+"""
+import glob, json, math, time, urllib.parse, urllib.request
+import numpy as np, pandas as pd, netCDF4 as nc
+
+DOM = "https://www.datos.gov.co"
+DATASETS = {"temperatura": "sbwg-7ju4", "humedad": "uext-mhny", "vel_viento": "sgfv-3yp8", "dir_viento": "kiw7-v9ta"}
+CRITERIOS = {   # variable: (simple, complejo)
+    "T": (dict(sesgo=0.5, error=2.0, ioa=0.8), dict(sesgo=2.0, error=3.5)),
+    "VV": (dict(sesgo=0.5, rmse=2.0, ioa=0.6), dict(sesgo=1.5, rmse=2.5)),
+    "DV": (dict(sesgo=10, error=30), dict(sesgo=10, error=55)),
+}
+NOMBRES = {"T": "Temperatura 2 m (°C)", "HR": "Humedad relativa (%)", "VV": "Velocidad viento 10 m (m/s)", "DV": "Dirección viento (°)"}
+
+
+def _get(url, intentos=4):
+    for k in range(intentos):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "meteo-aermod/1.0"})
+            with urllib.request.urlopen(req, timeout=180) as r:
+                return r.read()
+        except Exception:
+            time.sleep(5 * (k + 1))
+    raise RuntimeError(f"No se pudo consultar {url}")
+
+
+def _km(a, b, c, d):
+    p1, p2 = math.radians(a), math.radians(c)
+    x = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(d - b) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(x))
+
+
+def estaciones(p, log):
+    """Estaciones con datos del año dentro del radio, por variable."""
+    ini, fin = f"{p.anio}-01-01T00:00:00", f"{p.anio + 1}-01-01T00:00:00"
+    dlat = p.radio_km / 111.0; dlon = dlat / max(math.cos(math.radians(p.lat)), .2)
+    out = {}
+    for var, ds in DATASETS.items():
+        where = (f"fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}' AND latitud between {p.lat - dlat} and {p.lat + dlat}"
+                 f" AND longitud between {p.lon - dlon} and {p.lon + dlon}")
+        q = urllib.parse.urlencode({"$select": "codigoestacion,nombreestacion,latitud,longitud,count(*) AS n", "$where": where,
+                                    "$group": "codigoestacion,nombreestacion,latitud,longitud", "$limit": 500})
+        try:
+            filas = json.loads(_get(f"{DOM}/resource/{ds}.json?{q}"))
+        except Exception as e:
+            with open(log, "a") as fh: fh.write(f"IDEAM {var}: {e}\n")
+            continue
+        for r in filas:
+            la, lo = float(r["latitud"]), float(r["longitud"]); d = _km(p.lat, p.lon, la, lo)
+            if d <= p.radio_km and int(r["n"]) > 2000:
+                c = r["codigoestacion"].lstrip("0")
+                e = out.setdefault(c, dict(codigo=c, cod_original=r["codigoestacion"], nombre=r.get("nombreestacion", "").title(),
+                                           lat=la, lon=lo, dist_km=round(d, 1), variables=[]))
+                e["variables"].append(var)
+    return sorted(out.values(), key=lambda e: e["dist_km"])
+
+
+def serie_horaria(p, est, var):
+    ini, fin = f"{p.anio}-01-01T00:00:00", f"{p.anio + 1}-01-01T00:00:00"
+    where = f"codigoestacion = '{est['cod_original']}' AND fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"
+    filas, off = [], 0
+    while True:
+        q = urllib.parse.urlencode({"$select": "fechaobservacion,valorobservado,codigosensor", "$where": where,
+                                    "$order": "fechaobservacion", "$limit": 50000, "$offset": off})
+        parte = json.loads(_get(f"{DOM}/resource/{DATASETS[var]}.json?{q}")); filas += parte
+        if len(parte) < 50000: break
+        off += 50000
+    if not filas:
+        return None
+    d = pd.DataFrame(filas); d["t"] = pd.to_datetime(d.fechaobservacion); d["v"] = pd.to_numeric(d.valorobservado, errors="coerce")
+    sen = d.codigosensor.value_counts().index[0]; d = d[d.codigosensor == sen].set_index("t").sort_index()
+    h = d.v.resample("1h").first() if var == "dir_viento" else d.v.resample("1h").mean()
+    return h.reindex(pd.date_range(f"{p.anio}-01-01", f"{p.anio}-12-31 23:00", freq="1h"))   # hora local del IDEAM
+
+
+def extraer_wrf(wrfout, puntos):
+    """Series horarias del WRF en las celdas más cercanas (hora local UTC-5)."""
+    d = nc.Dataset(wrfout[0]); lat, lon = d["XLAT"][0], d["XLONG"][0]; d.close()
+    celdas = {k: np.unravel_index(np.argmin((lat - la) ** 2 + (lon - lo) ** 2), lat.shape) for k, (la, lo) in puntos.items()}
+    filas = []
+    for f in wrfout:
+        d = nc.Dataset(f)
+        tiempos = pd.to_datetime(["".join(t.astype(str)).replace("_", " ") for t in d["Times"][:]]) - pd.Timedelta(hours=5)
+        v = {n: d[n][:] for n in ["T2", "Q2", "PSFC", "U10", "V10", "PBLH", "RAINC", "RAINNC", "SWDOWN"]}; d.close()
+        for k, (j, i) in celdas.items():
+            T = v["T2"][:, j, i]; q = v["Q2"][:, j, i]; pr = v["PSFC"][:, j, i]; u = v["U10"][:, j, i]; vv = v["V10"][:, j, i]
+            es = 611.2 * np.exp(17.67 * (T - 273.15) / (T - 29.65)); e = q * pr / (0.622 + q)
+            filas.append(pd.DataFrame(dict(punto=k, fecha=tiempos, T2=T - 273.15, RH2=np.minimum(100, 100 * e / es), PSFC=pr / 100,
+                                           WS10=np.hypot(u, vv), WD10=(np.degrees(np.arctan2(-u, -vv)) + 360) % 360,
+                                           PBLH=v["PBLH"][:, j, i], LLUVIA=v["RAINC"][:, j, i] + v["RAINNC"][:, j, i],
+                                           SWDOWN=v["SWDOWN"][:, j, i])))
+    w = pd.concat(filas).drop_duplicates(["punto", "fecha"]).sort_values(["punto", "fecha"])
+    w["lluvia_h"] = w.groupby("punto").LLUVIA.diff().clip(lower=0).fillna(0)
+    return w
+
+
+def _ioa(o, m):
+    ob = o.mean(); return 1 - ((m - o) ** 2).sum() / ((abs(m - ob) + abs(o - ob)) ** 2).sum()
+
+
+def _cumple(v, st, c):
+    ok = abs(st["sesgo"]) <= c["sesgo"]
+    if "error" in c: ok &= st["error_abs"] <= c["error"]
+    if "rmse" in c: ok &= st["rmse"] <= c["rmse"]
+    if "ioa" in c and not np.isnan(st.get("ioa", np.nan)): ok &= st["ioa"] >= c["ioa"]
+    return "Cumple" if ok else "No cumple"
+
+
+def validar(p, wrfout, salida, log, avance=lambda *a: None):
+    est = estaciones(p, log)
+    puntos = {"PROYECTO": (p.lat, p.lon)} | {e["codigo"]: (e["lat"], e["lon"]) for e in est}
+    avance(0.2, f"{len(est)} estaciones del IDEAM en {p.radio_km:.0f} km")
+    W = extraer_wrf(wrfout, puntos); W.to_csv(f"{salida}/serie_horaria_WRF.csv", index=False)
+    avance(0.5, "Series del WRF extraídas")
+    mapa = {"temperatura": ("T", "T2"), "humedad": ("HR", "RH2"), "vel_viento": ("VV", "WS10"), "dir_viento": ("DV", "WD10")}
+    obs, filas = {}, []
+    for k, e in enumerate(est):
+        for var in e["variables"]:
+            try:
+                s = serie_horaria(p, e, var)
+            except Exception as ex:
+                with open(log, "a") as fh: fh.write(f"IDEAM {e['codigo']} {var}: {ex}\n")
+                continue
+            if s is not None: obs[(e["codigo"], var)] = s
+        avance(0.5 + 0.4 * (k + 1) / max(len(est), 1), f"Estación {e['nombre']}")
+    for e in est:
+        w = W[W.punto == e["codigo"]].set_index("fecha")
+        for var, (cod, col) in mapa.items():
+            if (e["codigo"], var) not in obs: continue
+            j = pd.concat([obs[(e["codigo"], var)].rename("o"), w[col].rename("m")], axis=1).dropna()
+            if cod == "DV" and (e["codigo"], "vel_viento") in obs:
+                j = j.join(pd.concat([obs[(e["codigo"], "vel_viento")].rename("wso"), w.WS10.rename("wsm")], axis=1))
+                j = j[(j.wso >= 0.5) & (j.wsm >= 0.5)]
+            if len(j) < 500: continue
+            if cod == "DV":
+                dd = ((j.m - j.o + 180) % 360) - 180
+                st = dict(n=len(j), obs=np.nan, mod=np.nan, sesgo=round(dd.mean(), 1), error_abs=round(dd.abs().mean(), 1),
+                          rmse=np.nan, ioa=np.nan, r=np.nan)
+            else:
+                dd = j.m - j.o
+                st = dict(n=len(j), obs=round(j.o.mean(), 2), mod=round(j.m.mean(), 2), sesgo=round(dd.mean(), 2),
+                          error_abs=round(dd.abs().mean(), 2), rmse=round(np.sqrt((dd ** 2).mean()), 2),
+                          ioa=round(_ioa(j.o, j.m), 2), r=round(j.o.corr(j.m), 2))
+            crit = CRITERIOS.get(cod)
+            filas.append(dict(estacion=e["codigo"], nombre=e["nombre"], dist_km=e["dist_km"], variable=NOMBRES[cod], **st,
+                              terreno_simple=_cumple(cod, st, crit[0]) if crit else "—",
+                              terreno_complejo=_cumple(cod, st, crit[1]) if crit else "—"))
+            j.to_csv(f"{salida}/pares_{e['codigo']}_{cod}.csv")
+    R = pd.DataFrame(filas)
+    crit = pd.DataFrame([["Temperatura", "|sesgo| ≤ 0,5 °C; error abs ≤ 2 °C; IOA ≥ 0,8", "|sesgo| ≤ 2 °C; error abs ≤ 3,5 °C"],
+                         ["Velocidad del viento", "|sesgo| ≤ 0,5 m/s; RMSE ≤ 2 m/s; IOA ≥ 0,6", "|sesgo| ≤ 1,5 m/s; RMSE ≤ 2,5 m/s"],
+                         ["Dirección del viento", "|sesgo| ≤ 10°; error abs ≤ 30°", "|sesgo| ≤ 10°; error abs ≤ 55°"]],
+                        columns=["Variable", "Terreno simple", "Terreno complejo o costero"])
+    with pd.ExcelWriter(f"{salida}/Validacion_WRF_IDEAM_{p.anio}.xlsx") as xw:
+        (R if len(R) else pd.DataFrame(dict(nota=["Sin estaciones del IDEAM con datos suficientes en el radio"]))).to_excel(xw, "Estadisticos", index=False)
+        crit.to_excel(xw, "Criterios", index=False)
+        pd.DataFrame(est).to_excel(xw, "Estaciones", index=False)
+    json.dump(est, open(f"{salida}/estaciones_ideam.json", "w"), indent=1, ensure_ascii=False)
+    avance(1.0, f"{len(R)} comparaciones")
+    return R, est, W

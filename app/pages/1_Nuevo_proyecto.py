@@ -1,0 +1,80 @@
+import sys, os, datetime as dt, zipfile, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import streamlit as st
+import pandas as pd
+from comun import encabezado
+from meteo.config import Proyecto, nuevo_id, CDSAPI_RC, escribir_estado, leer_estado
+from meteo.colombia import en_colombia, plano_a_geo
+
+encabezado("Nuevo proyecto", "Llena los datos y dale Correr. El proyecto queda en cola y se corre en segundo plano.")
+
+nombre = st.text_input("Nombre del proyecto", placeholder="Ej.: Mina Las Dunas – Santo Tomás")
+
+st.markdown("##### Ubicación")
+tipo = st.radio("Tipo de coordenadas", ["Planas MAGNA-SIRGAS Origen Nacional (CTM12)", "Geográficas (latitud y longitud)"], horizontal=True)
+c1, c2 = st.columns(2)
+if tipo.startswith("Planas"):
+    este = c1.number_input("Este (m)", value=4800000.0, step=100.0, format="%.1f")
+    norte = c2.number_input("Norte (m)", value=2744000.0, step=100.0, format="%.1f")
+    lat, lon = plano_a_geo(este, norte)
+    st.caption(f"Equivale a {lat:.5f}° de latitud y {lon:.5f}° de longitud")
+else:
+    lat = c1.number_input("Latitud (°)", value=10.7268, step=0.0001, format="%.5f")
+    lon = c2.number_input("Longitud (°, negativa al oeste)", value=-74.8275, step=0.0001, format="%.5f")
+
+dentro = en_colombia(lat, lon)
+if dentro:
+    import pydeck as pdk
+    st.pydeck_chart(pdk.Deck(map_provider="carto", map_style="light",
+                             initial_view_state=pdk.ViewState(latitude=lat, longitude=lon, zoom=8),
+                             layers=[pdk.Layer("ScatterplotLayer", data=pd.DataFrame({"lat": [lat], "lon": [lon]}),
+                                               get_position="[lon, lat]", get_radius=1500, get_fill_color=[224, 33, 138])]))
+else:
+    st.error("Las coordenadas quedan fuera de Colombia. Revísalas (la app solo trabaja proyectos en Colombia).")
+
+st.markdown("##### Modelación")
+c1, c2, c3 = st.columns(3)
+anio_max = dt.date.today().year - 1
+anio = c1.selectbox("Año a modelar", list(range(anio_max, 2014, -1)), help="ERA5 publica cada año completo con unos meses de rezago.")
+nucleos = c2.slider("Núcleos del equipo para WRF", 1, max(os.cpu_count() or 4, 2), min(6, os.cpu_count() or 4),
+                    help="Más núcleos = más rápido. Deja al menos 1 o 2 libres para usar el computador.")
+validar = c3.checkbox("Validar con estaciones del IDEAM", value=True)
+radio = st.slider("Radio de búsqueda de estaciones del IDEAM (km)", 20, 150, 60) if validar else 60
+
+st.markdown("##### Coberturas de la tierra (opcional, recomendado)")
+st.caption("Capa CORINE del proyecto (shapefile en .zip o GeoPackage) con el código de cobertura nivel 3 (p. ej. 231). "
+           "Mejora la rugosidad y el albedo. Sin ella se usa el uso del suelo de WRF (6 km).")
+arch = st.file_uploader("Capa de coberturas", type=["zip", "gpkg"])
+campo = ""
+if arch:
+    import geopandas as gpd
+    tmp = tempfile.mkdtemp(); ruta = os.path.join(tmp, arch.name); open(ruta, "wb").write(arch.getbuffer())
+    if ruta.endswith(".zip"):
+        zipfile.ZipFile(ruta).extractall(tmp)
+        shp = [os.path.join(r, f) for r, _, fs in os.walk(tmp) for f in fs if f.lower().endswith(".shp")]
+        ruta = shp[0] if shp else ruta
+    try:
+        g = gpd.read_file(ruta, rows=50)
+        cands = [c for c in g.columns if c != "geometry"]
+        sug = next((c for c in cands if c.upper() in ("N3_COBERT", "NOMENCLAT", "CODIGO", "COD_N3", "N3")), cands[0])
+        campo = st.selectbox("Campo con el código CORINE", cands, index=cands.index(sug))
+        st.caption(f"Ejemplos de valores: {', '.join(map(str, g[campo].dropna().astype(str).unique()[:8]))}")
+    except Exception as ex:
+        st.error(f"No se pudo leer la capa: {ex}"); arch = None
+
+st.divider()
+if not CDSAPI_RC.exists():
+    st.warning("Antes de correr guarda tu clave de Copernicus en **Configuración**.")
+puede = bool(nombre.strip()) and dentro and CDSAPI_RC.exists()
+if st.button("▶  Correr", type="primary", disabled=not puede, use_container_width=True):
+    p = Proyecto(nombre=nombre.strip(), lat=float(lat), lon=float(lon), anio=int(anio), nucleos=int(nucleos),
+                 validar=bool(validar), radio_km=float(radio))
+    p.id = nuevo_id(p.nombre, p.anio); p.carpeta.mkdir(parents=True)
+    if arch:
+        import geopandas as gpd
+        dest = p.carpeta / "coberturas.gpkg"; gpd.read_file(ruta)[[campo, "geometry"]].to_file(dest)
+        p.cobertura, p.campo_cobertura = str(dest), campo
+    p.guardar(); escribir_estado(p, leer_estado(p))
+    st.success(f"Proyecto **{p.nombre}** en cola. Sigue el avance en la página Proyectos.")
+    st.balloons()

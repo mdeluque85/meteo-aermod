@@ -1,0 +1,29 @@
+name: Compilar imagen y pruebas
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  pruebas:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt pytest
+      - run: pytest -q tests
+  imagen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar WRF, WPS, MMIF y AERMET
+        run: docker build -f docker/Dockerfile --build-arg NJ=4 -t meteo-aermod:ci .
+      - name: Verificar ejecutables
+        run: |
+          docker run --rm meteo-aermod:ci bash -c '
+            for f in $WRF_DIR/main/wrf.exe $WRF_DIR/main/real.exe $WPS_DIR/geogrid.exe \
+                     $WPS_DIR/ungrib.exe $WPS_DIR/metgrid.exe $MMIF_EXE $AERMET_EXE; do
+              test -x "$f" && echo "OK $f" || { echo "FALTA $f"; exit 1; }
+            done
+            python -c "import meteo.flujo, meteo.trabajador; print(\"python OK\")"'

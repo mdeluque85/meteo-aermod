@@ -1,0 +1,12 @@
+[client]
+toolbarMode = "viewer"
+showSidebarNavigation = true
+
+[theme]
+primaryColor = "#1F4E79"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F2F5F9"
+textColor = "#1F2933"
+
+[server]
+maxUploadSize = 500

@@ -1,0 +1,92 @@
+"""Rutas, parámetros fijos y estado de los proyectos."""
+import json, os, re, time, unicodedata
+from dataclasses import dataclass, asdict, field
+from pathlib import Path
+
+DATOS = Path(os.environ.get("METEO_DATOS", "./datos"))
+PROYECTOS = Path(os.environ.get("METEO_PROYECTOS", "./proyectos"))
+WRF_DIR = Path(os.environ.get("WRF_DIR", "/opt/meteo/WRF"))
+WPS_DIR = Path(os.environ.get("WPS_DIR", "/opt/meteo/WPS"))
+MMIF_EXE = os.environ.get("MMIF_EXE", "/opt/meteo/bin/mmif")
+AERMET_EXE = os.environ.get("AERMET_EXE", "/opt/meteo/bin/aermet")
+CDSAPI_RC = Path(os.environ.get("CDSAPI_RC", str(Path.home() / ".cdsapirc")))
+PLANTILLAS = Path(__file__).parent / "plantillas"
+ZONA_HORARIA = -5                     # Colombia, sin horario de verano
+
+# Dominios: d01 18 km (91 x 91) y d02 6 km (55 x 55) centrados en el proyecto
+DOMINIO = dict(dx=18000, e_we=(91, 55), i_parent_start=37, ratio=3)
+
+ETAPAS = [
+    ("geog", "Datos geográficos de WRF"),
+    ("dominios", "Dominios de WRF"),
+    ("era5", "Descarga de ERA5"),
+    ("wrf", "Simulación WRF (13 corridas)"),
+    ("superficie", "Parámetros de superficie"),
+    ("mmif_aermet", "MMIF y AERMET"),
+    ("validacion", "Validación con el IDEAM"),
+    ("informe", "Gráficas e informe"),
+    ("paquete", "Paquete de resultados"),
+]
+
+
+def slug(txt):
+    t = unicodedata.normalize("NFKD", txt).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9]+", "_", t).strip("_")[:40] or "proyecto"
+
+
+@dataclass
+class Proyecto:
+    nombre: str
+    lat: float
+    lon: float
+    anio: int
+    nucleos: int = 4
+    validar: bool = True
+    radio_km: float = 60.0
+    cobertura: str = ""            # ruta del archivo de coberturas CORINE (opcional)
+    campo_cobertura: str = ""      # campo con el código CORINE (N3)
+    id: str = ""
+    creado: str = field(default_factory=lambda: time.strftime("%Y-%m-%d %H:%M"))
+
+    @property
+    def carpeta(self) -> Path:
+        return PROYECTOS / self.id
+
+    def guardar(self):
+        self.carpeta.mkdir(parents=True, exist_ok=True)
+        (self.carpeta / "proyecto.json").write_text(json.dumps(asdict(self), indent=1, ensure_ascii=False))
+
+    @classmethod
+    def cargar(cls, carpeta):
+        return cls(**json.loads((Path(carpeta) / "proyecto.json").read_text()))
+
+
+def nuevo_id(nombre, anio):
+    base = f"{slug(nombre)}_{anio}"; i = 1; pid = base
+    while (PROYECTOS / pid).exists():
+        i += 1; pid = f"{base}_{i}"
+    return pid
+
+
+# ---------------------------------------------------------------- estado
+def leer_estado(p: Proyecto):
+    f = p.carpeta / "estado.json"
+    if f.exists():
+        return json.loads(f.read_text())
+    return {"general": "en_cola", "etapas": {k: {"estado": "pendiente", "avance": 0.0, "mensaje": ""} for k, _ in ETAPAS},
+            "inicio": None, "fin": None}
+
+
+def escribir_estado(p: Proyecto, e):
+    f = p.carpeta / "estado.json"; tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(e, indent=1, ensure_ascii=False)); tmp.replace(f)
+
+
+def listar_proyectos():
+    if not PROYECTOS.exists():
+        return []
+    out = []
+    for d in sorted(PROYECTOS.iterdir(), key=lambda d: d.stat().st_mtime, reverse=True):
+        if (d / "proyecto.json").exists():
+            p = Proyecto.cargar(d); out.append((p, leer_estado(p)))
+    return out

@@ -1,0 +1,20 @@
+# meteo-aermod: la app (navegador) y el trabajador que corre WRF, MMIF y AERMET.
+# Los datos quedan en carpetas de este mismo directorio:
+#   proyectos/  resultados de cada proyecto
+#   datos/      ERA5 y datos geográficos de WRF (se descargan solos la primera vez)
+#   config/     clave de Copernicus (se guarda desde la app)
+services:
+  app:
+    build: { context: ., dockerfile: docker/Dockerfile, args: { NJ: "4" } }
+    image: meteo-aermod:1.0
+    ports: ["8501:8501"]
+    volumes: ["./proyectos:/proyectos", "./datos:/datos", "./config:/config"]
+    restart: unless-stopped
+  trabajador:
+    image: meteo-aermod:1.0
+    depends_on: [app]
+    command: ["python", "-m", "meteo.trabajador"]
+    volumes: ["./proyectos:/proyectos", "./datos:/datos", "./config:/config"]
+    shm_size: "2gb"
+    ulimits: { stack: { soft: -1, hard: -1 } }
+    restart: unless-stopped
