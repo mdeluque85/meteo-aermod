@@ -46,14 +46,19 @@ Las siguientes veces, `INICIAR.bat` abre la app en segundos. `DETENER.bat` la ap
 
 ## Qué entrega
 
-| Archivo | Contenido |
+Un archivo `NOMBRE_AÑO_meteorologia_AERMOD.zip` organizado como el anexo del modelo de Santo Tomás:
+
+| Carpeta | Archivos |
 |---|---|
-| `XXXX_aermet.SFC` / `.PFL` | Archivos de superficie y de perfil para AERMOD (`SURFFILE` / `PROFFILE`) |
-| `AERSFC.DAT`, `caracteristicas_superficie.csv` | Albedo, Bowen y rugosidad por mes y sector |
-| `serie_horaria_WRF.csv` | Series horarias del WRF en el proyecto y en las estaciones |
-| `graficas/` | Precipitación, temperatura, rosas anual/mensuales/horarias, velocidad, radiación, capa de mezcla, estabilidad, validación |
-| `validacion/Validacion_WRF_IDEAM_AAAA.xlsx` | Sesgo, error, RMSE, IOA y cumplimiento de criterios para terreno simple y complejo |
-| `Informe_meteorologico_XXXX.docx` | Informe con la configuración, la caracterización y la validación |
+| `1. Informe` | `Informe_meteorologico_XXXX.docx`: WRF, MMIF y AERMET, parámetros de superficie por sector, caracterización del año y validación, con todas las gráficas y mapas |
+| `2. Meteorologia AERMOD` | `XXXX_aermet.SFC` y `.PFL` (SURFFILE / PROFFILE de AERMOD), `AERSFC.DAT`, `caracteristicas_superficie.csv`, `resumen_superficie.json`, `serie_horaria_WRF_AAAA.csv`, `mmif.log`, `aermet.log` y reportes de AERMET (`.ER1`) |
+| `3. Configuracion de los modelos` | `namelist.wps`, `namelist.input`, `mmif.inp` y archivo de control de AERMET (`.IN1`) |
+| `4. Graficas` | Precipitación, temperatura, rosa anual, rosas mensuales, rosas por periodo del día, velocidad del viento, radiación, capa de mezcla y estabilidad |
+| `5. Validacion meteorologia` | `Validacion_WRF_IDEAM_AAAA.xlsx` (sesgo, error, RMSE, IOA, criterios de terreno simple y complejo), `pares_*.csv` observado-simulado, `estaciones_ideam.json`, ciclo diurno, rosas observada y simulada y sesgo mensual |
+| `6. Mapas` | En formato de plancha: punto de extracción WRF, dominios WRF, coberturas usadas en la superficie (radio de 1 km, 12 sectores y área de 10 × 10 km) y estaciones del IDEAM |
+| `LEEME.txt` | Descripción de cada archivo |
+
+Los `wrfout` (varios GB) no van en el ZIP; quedan en `proyectos/` por si hay que extraer otro punto.
 
 ## Configuración técnica
 
@@ -73,7 +78,7 @@ INICIAR.bat / DETENER.bat / iniciar.sh   lanzadores
 docker-compose.yml                        app (navegador) + trabajador (corre los modelos)
 docker/                                   imagen y compilación de WRF, WPS, MMIF y AERMET
 terceros/                                 código fuente de MMIF y AERMET (EPA, dominio público)
-meteo/                                    flujo: wrf.py, superficie.py, mmif_aermet.py, validacion.py, graficas.py, informe.py
+meteo/                                    flujo: wrf.py, superficie.py, mmif_aermet.py, validacion.py, graficas.py, mapas.py, informe.py
 app/                                      interfaz (Streamlit)
 tests/                                    pruebas
 proyectos/ datos/ config/                 se crean al usar la app (no se suben a GitHub)
@@ -82,5 +87,6 @@ proyectos/ datos/ config/                 se crean al usar la app (no se suben a
 ## Créditos y licencias
 
 WRF y WPS (NCAR/UCAR), MMIF (EPA/Ramboll) y AERMET (US EPA) son software de dominio público o de libre uso y se incluyen
-o se descargan con sus créditos. ERA5 se descarga con la licencia de Copernicus de cada usuario.
+o se descargan con sus créditos. ERA5 se descarga con la licencia de Copernicus de cada usuario. Las imágenes satelitales de los mapas son de Esri World Imagery
+(se requiere internet al generar los mapas).
 El código propio de meteo-aermod es propiedad de SERUANS ENVIRONMENT S.A.S.

@@ -130,5 +130,19 @@ def todas(sfc, W, d, val_dir=None):
                     ax = fig.add_subplot(133, projection="polar"); rosa(ax, S.ws.values, S.wd.values, "Proyecto – WRF/AERMET", leyenda=True)
                     plt.tight_layout(); _g(fig, d, "validacion_rosas.png")
                 R["estacion_figuras"] = e["nombre"]; break
+        # sesgo mensual (WRF - IDEAM) de velocidad del viento y temperatura en todas las estaciones
+        if est:
+            fig, axs = plt.subplots(1, 2, figsize=(13, 4.2)); hay = False
+            for ax, v, lab in [(axs[0], "VV", "Sesgo velocidad del viento (m/s)"), (axs[1], "T", "Sesgo temperatura (°C)")]:
+                for k, e in enumerate(est):
+                    f = f"{val_dir}/pares_{e['codigo']}_{v}.csv"
+                    if not glob.glob(f): continue
+                    j = pd.read_csv(f, index_col=0, parse_dates=True); b = (j.m - j.o).groupby(j.index.month).mean()
+                    ax.plot(b.index, b.values, "-o", ms=3, lw=2.5 if e["nombre"] == R.get("estacion_figuras") else 1, label=e["nombre"]); hay = True
+                ax.axhline(0, color="k", lw=.8); ax.set_xticks(range(1, 13)); ax.set_xticklabels(MES); ax.set_ylabel(lab)
+                if ax.get_legend_handles_labels()[0]: ax.legend(fontsize=7, ncol=2)
+            plt.tight_layout()
+            if hay: _g(fig, d, "validacion_sesgo_mensual.png")
+            else: plt.close(fig)
     json.dump(R, open(f"{d}/resumen_meteorologia.json", "w"), indent=1, ensure_ascii=False)
     return R

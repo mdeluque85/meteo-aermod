@@ -4,6 +4,13 @@ from pathlib import Path
 from .config import MMIF_EXE, AERMET_EXE, ZONA_HORARIA
 
 
+def _correr(cmd, cwd, propio, log):
+    with open(propio, "w") as fh:
+        r = subprocess.run(cmd, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT)
+    with open(log, "a") as fh: fh.write(Path(propio).read_text(errors="ignore"))
+    return r
+
+
 def correr(p, wrfout, sup_dir, log, nombre="PROY", inicio=None, final=None):
     d = p.carpeta / "mmif"; d.mkdir(parents=True, exist_ok=True)
     for f in d.glob(f"{nombre}*"): f.unlink()
@@ -19,16 +26,14 @@ def correr(p, wrfout, sup_dir, log, nombre="PROY", inicio=None, final=None):
               f"Output aermod sfc      {nombre}_mmif.sfc", f"Output aermod pfl      {nombre}_mmif.pfl"]
     lineas += [f'input "{f}"' for f in wrfout]
     (d / "mmif.inp").write_text("\n".join(lineas) + "\n")
-    with open(log, "a") as fh:
-        r = subprocess.run([MMIF_EXE, "mmif.inp"], cwd=d, stdout=fh, stderr=subprocess.STDOUT)
+    r = _correr([MMIF_EXE, "mmif.inp"], d, d / "mmif.log", log)
     if r.returncode != 0 or not (d / f"{nombre}_aermet.IN1").exists():
         raise RuntimeError("MMIF falló (ver registro)")
     # AERMET con la superficie calculada (AERSURFACE) en lugar de la de WRF
     shutil.copy(Path(sup_dir) / "AERSFC.DAT", d / "AERSFC_PROYECTO.DAT")
     in1 = d / f"{nombre}_aermet.IN1"
     in1.write_text(re.sub(r"(?m)^(\s*AERSURF\s+).*$", r"\1AERSFC_PROYECTO.DAT", in1.read_text()))
-    with open(log, "a") as fh:
-        subprocess.run([AERMET_EXE, in1.name], cwd=d, stdout=fh, stderr=subprocess.STDOUT)
+    _correr([AERMET_EXE, in1.name], d, d / "aermet.log", log)
     sfc, pfl = d / f"{nombre}_aermet.SFC", d / f"{nombre}_aermet.PFL"
     if not (sfc.exists() and pfl.exists()):
         raise RuntimeError("AERMET no generó los archivos SFC/PFL (ver registro y el archivo .ER1)")

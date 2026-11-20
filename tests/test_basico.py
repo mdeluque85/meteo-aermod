@@ -28,3 +28,15 @@ def test_periodos():
 
 def test_id():
     assert nuevo_id("Mina Las Dunas – Santo Tomás", 2025).startswith("Mina_Las_Dunas_Santo_Tomas_2025")
+
+
+def test_mapas_capas():
+    from meteo import mapas
+    m = mapas._capa("municipios.gpkg"); P = mapas._xy(10.7268, -74.8275)
+    assert m[m.contains(P)].MPIO_CNMBR.iloc[0].upper().startswith("SANTO TOM")
+    e = mapas.ajustar((0, 0, 1000, 1000)); assert abs((e[2] - e[0]) / (e[3] - e[1]) - (mapas.MAP[2] * mapas.FW) / (mapas.MAP[3] * mapas.FH)) < 1e-9
+
+
+def test_rango_meses():
+    from meteo.informe import _rango
+    assert _rango([12, 1, 2, 3]) == "diciembre a marzo" and _rango(range(4, 12)) == "abril a noviembre"

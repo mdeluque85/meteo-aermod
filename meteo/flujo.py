@@ -2,7 +2,7 @@
 import json, shutil, time, traceback, zipfile
 from pathlib import Path
 from .config import ETAPAS, leer_estado, escribir_estado
-from . import wrf, superficie, mmif_aermet, validacion, graficas, informe
+from . import wrf, superficie, mmif_aermet, validacion, graficas, informe, mapas
 
 
 def correr_proyecto(p):
@@ -66,24 +66,59 @@ def correr_proyecto(p):
         def inf(a):
             import pandas as pd
             fd = res / "graficas"; fd.mkdir(exist_ok=True)
+            md = res / "mapas"; md.mkdir(exist_ok=True)
             W = pd.read_csv(res / "serie_horaria_WRF.csv", parse_dates=["fecha"])
             vd = res / "validacion"
             graficas.todas(res / Path(json.load(open(res / "aermet.json"))["sfc"]).name, W, fd, vd if p.validar else None)
+            a(0.3, "Gráficas listas; elaborando mapas")
+            wps = p.carpeta / "wrf" / "wps"; est = []
+            if (vd / "estaciones_ideam.json").exists(): est = json.load(open(vd / "estaciones_ideam.json"))
+            tareas = [("mapa_punto_wrf.png", lambda f: mapas.mapa_punto_wrf(p, wps / "geo_em.d02.nc", f)),
+                      ("mapa_dominios_wrf.png", lambda f: mapas.mapa_dominios(p, wps / "geo_em.d01.nc", wps / "geo_em.d02.nc", f)),
+                      ("mapa_coberturas.png", lambda f: mapas.mapa_coberturas(p, wps / "geo_em.d02.nc", f))]
+            if est: tareas.append(("mapa_estaciones.png", lambda f: mapas.mapa_estaciones(p, est, f)))
+            for k, (n, fn) in enumerate(tareas):
+                try:
+                    fn(md / n)
+                except Exception:
+                    with open(log, "a") as fh: fh.write(f"Mapa {n}:\n" + traceback.format_exc())
+                a(0.3 + 0.5 * (k + 1) / len(tareas), f"Mapa {n}")
             V = None
             xl = vd / f"Validacion_WRF_IDEAM_{p.anio}.xlsx"
             if xl.exists():
                 V = pd.read_excel(xl, "Estadisticos"); V = V if "variable" in V.columns else None
             informe.generar(p, fd, json.load(open(res / "resumen_superficie.json")), json.load(open(res / "aermet.json")), V,
-                            res / f"Informe_meteorologico_{p.id}.docx")
+                            res / f"Informe_meteorologico_{p.id}.docx", map_dir=md, estaciones=est)
+            return f"{len(list(fd.glob('*.png')))} gráficas, {len(list(md.glob('*.png')))} mapas e informe"
         etapa("informe", inf)
 
         def paq(a):
             z = p.carpeta / f"{p.id}_meteorologia_AERMOD.zip"
+            mm = p.carpeta / "mmif"; vd = res / "validacion"
+            C = {"1": "1. Informe", "2": "2. Meteorologia AERMOD", "3": "3. Configuracion de los modelos", "4": "4. Graficas",
+                 "5": "5. Validacion meteorologia", "6": "6. Mapas"}
             with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
-                for f in res.rglob("*"):
-                    if f.is_file(): zf.write(f, f.relative_to(res))
-                zf.write(p.carpeta / "mmif" / "mmif.inp", "mmif/mmif.inp")
-                for f in (p.carpeta / "mmif").glob("*.IN1"): zf.write(f, f"mmif/{f.name}")
+                def poner(f, carpeta, nombre=None):
+                    f = Path(f)
+                    if f.is_file(): zf.write(f, f"{C[carpeta]}/{nombre or f.name}")
+                poner(res / f"Informe_meteorologico_{p.id}.docx", "1")
+                aer = json.load(open(res / "aermet.json"))
+                for f in (aer["sfc"], aer["pfl"]): poner(res / Path(f).name, "2")
+                for f in ("AERSFC.DAT", "caracteristicas_superficie.csv", "resumen_superficie.json"): poner(res / f, "2")
+                poner(res / "serie_horaria_WRF.csv", "2", f"serie_horaria_WRF_{p.anio}.csv")
+                for f in ("mmif.log", "aermet.log"): poner(mm / f, "2")
+                for f in mm.glob("*"):
+                    if f.suffix.upper() in (".RPT", ".MSG", ".ER1", ".ER2", ".ER3", ".OUT"): poner(f, "2")
+                poner(mm / "mmif.inp", "3")
+                for f in mm.glob("*.IN*"): poner(f, "3")
+                poner(p.carpeta / "wrf" / "wps" / "namelist.wps", "3")
+                poner(p.carpeta / "wrf" / "run" / "namelist.input", "3")
+                for f in sorted((res / "graficas").glob("*.png")):
+                    poner(f, "5" if f.name.startswith("validacion_") else "4")
+                if vd.exists():
+                    for f in sorted(vd.glob("*")): poner(f, "5")
+                for f in sorted((res / "mapas").glob("*.png")): poner(f, "6")
+                zf.writestr("LEEME.txt", _leeme(p, C))
             return f"{z.stat().st_size / 1e6:.0f} MB"
         etapa("paquete", paq)
         e["general"] = "terminado"; e["fin"] = time.strftime("%Y-%m-%d %H:%M"); escribir_estado(p, e)
@@ -93,3 +128,39 @@ def correr_proyecto(p):
 
 def _corto(p):
     return "".join(ch for ch in p.id.upper() if ch.isalnum())[:8] or "PROY"
+
+
+def _leeme(p, C):
+    return f"""METEOROLOGÍA PARA AERMOD – {p.nombre}
+Año {p.anio} · Coordenadas {p.lat:.4f}° N; {p.lon:.4f}° · Generado con meteo-aermod (SERUANS ENVIRONMENT S.A.S.)
+
+{C['1']}
+  Informe meteorológico en Word: configuración de WRF, MMIF y AERMET, parámetros de superficie,
+  caracterización meteorológica del año y validación con el IDEAM.
+
+{C['2']}
+  *_aermet.SFC / *_aermet.PFL    archivos de superficie y de perfil para AERMOD (SURFFILE / PROFFILE)
+  AERSFC.DAT                     albedo, Bowen y rugosidad por mes y sector (formato AERMET)
+  caracteristicas_superficie.csv los mismos valores en tabla (mes, sector, temporada)
+  resumen_superficie.json        fuente de coberturas y porcentaje cubierto
+  serie_horaria_WRF_{p.anio}.csv     series horarias del WRF en el proyecto y en las estaciones (hora local UTC-5)
+  mmif.log / aermet.log          registros de ejecución de MMIF y AERMET, con los reportes de AERMET
+
+{C['3']}
+  namelist.wps / namelist.input  configuración de WPS y WRF (cada corrida mensual cambia solo las fechas)
+  mmif.inp / *.IN1               archivos de control de MMIF y AERMET
+
+{C['4']}
+  Precipitación, temperatura, rosas de vientos (anual, mensuales, por periodo del día), velocidad del viento,
+  radiación solar, altura de la capa de mezcla y estabilidad atmosférica.
+
+{C['5']}
+  Validacion_WRF_IDEAM_{p.anio}.xlsx   estadísticos (sesgo, error, RMSE, IOA) y criterios de terreno simple y complejo
+  pares_*.csv                      parejas hora a hora observado (o) y simulado (m) por estación y variable
+  estaciones_ideam.json            estaciones usadas
+  validacion_*.png                 ciclo diurno, rosas observada y simulada, sesgo mensual
+
+{C['6']}
+  Mapas en formato de plancha: punto de extracción WRF, dominios WRF, coberturas para la superficie
+  y estaciones del IDEAM.
+"""

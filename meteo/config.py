@@ -24,7 +24,7 @@ ETAPAS = [
     ("superficie", "Parámetros de superficie"),
     ("mmif_aermet", "MMIF y AERMET"),
     ("validacion", "Validación con el IDEAM"),
-    ("informe", "Gráficas e informe"),
+    ("informe", "Gráficas, mapas e informe"),
     ("paquete", "Paquete de resultados"),
 ]
 
