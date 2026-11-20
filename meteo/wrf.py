@@ -16,12 +16,22 @@ def correr(cmd, cwd, log, env=None):
     return r.returncode
 
 
+def espacio(carpeta, gb, para):
+    """Verifica el espacio libre del disco donde está la carpeta de la app."""
+    libre = shutil.disk_usage(carpeta).free / 1e9
+    if libre < gb:
+        raise RuntimeError(f"Espacio insuficiente en el disco de la carpeta meteo-aermod: hay {libre:.0f} GB libres y se necesitan "
+                           f"al menos {gb} GB para {para}. Libere espacio o mueva la carpeta meteo-aermod a un disco con más espacio "
+                           f"(se recomiendan 120 GB libres) y dele Reintentar.")
+
+
 # ------------------------------------------------------------------ datos geográficos
 def preparar_geog(log, avance):
     """Descarga una sola vez los datos geográficos obligatorios (~2,6 GB) y CGLC-MODIS-LCZ."""
     if (GEOG / ".listo").exists():
         return
     GEOG.mkdir(parents=True, exist_ok=True)
+    espacio(DATOS, 45, "los datos geográficos de WRF (unos 35 GB descomprimidos)")
     for k, url in enumerate([URL_GEOG, URL_CGLC]):
         dest = DATOS / Path(url).name
         if not dest.exists():
@@ -103,6 +113,7 @@ def descargar_era5(p, log, avance):
         raise RuntimeError("Falta la clave de Copernicus: guárdala en la página Configuración de la app")
     os.environ["CDSAPI_RC"] = str(CDSAPI_RC)
     d = carpeta_era5(p); d.mkdir(parents=True, exist_ok=True)
+    if not list(d.glob("*")): espacio(d, 30, "la descarga de ERA5 (unos 25 GB)")
     area = [round(p.lat + 10), round(p.lon - 10), round(p.lat - 10), round(p.lon + 10)]   # N, W, S, E
     c = cdsapi.Client(quiet=True)
     per = periodos_era5(p.anio); tareas = [(a, m, ds, t) for a, m, ds in per for t in ("pl", "sfc")]
@@ -192,6 +203,7 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
 
 def correr_anio(p, log, avance):
     per = periodos_wrf(p.anio)
+    espacio(p.carpeta, 20, "la simulación WRF (unos 15 GB)")
     for k, (etiq, ini, fin, hf) in enumerate(per):
         avance(k / len(per), f"Corriendo {etiq}")
         correr_periodo(p, etiq, ini, fin, hf, log)
