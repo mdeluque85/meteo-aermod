@@ -24,8 +24,6 @@ sed -i -e "s/^\(DM_FC[[:space:]]*=.*\)$/\1 -fno-lto/" -e "s/^\(DM_CC[[:space:]]*
 for e in wrf.exe real.exe; do
     [ -x "main/$e" ] || { tail -60 compile.log; echo "ERROR: no se generó $e"; exit 1; }
 done
-# se dejan solo los ejecutables y las tablas de run/ (ahorra varios GB en la imagen)
-find . -name "*.o" -delete; find . -name "*.f90" -path "*/phys/*" -delete || true
 cd "$BASE"
 
 # ---- WPS (opción 1: gfortran serial, con librerías GRIB2) ----
@@ -35,9 +33,11 @@ cd WPS
 printf '1\n' | ./configure --build-grib2-libs
 ./compile > compile.log 2>&1 || true
 for e in geogrid.exe ungrib.exe metgrid.exe; do
-    [ -e "$e" ] || { tail -60 compile.log; echo "ERROR: no se generó $e"; exit 1; }
+    [ -e "$e" ] || { grep -iE -B2 -A3 "error|undefined" compile.log | tail -80; echo "ERROR: no se generó $e"; exit 1; }
 done
 cd "$BASE"
+# WPS enlaza objetos de WRF (frame/*.o); la limpieza va solo después de compilar WPS
+find "$BASE/WRF" -name "*.o" -delete; find "$BASE/WRF" -name "*.f90" -path "*/phys/*" -delete || true
 
 # ---- MMIF 4.1.1 (código fuente de la EPA incluido en terceros/mmif) ----
 mkdir -p /tmp/mmif && cp terceros/mmif/* /tmp/mmif/ && cd /tmp/mmif

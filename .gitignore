@@ -1,6 +1,6 @@
-proyectos/
-datos/
-config/
+/proyectos/
+/datos/
+/config/
 __pycache__/
 *.pyc
 .venv/
