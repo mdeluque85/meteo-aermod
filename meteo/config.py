@@ -20,7 +20,7 @@ ETAPAS = [
     ("geog", "Datos geográficos de WRF"),
     ("dominios", "Dominios de WRF"),
     ("era5", "Descarga de ERA5"),
-    ("wrf", "Simulación WRF (13 corridas)"),
+    ("wrf", "Simulación WRF (12 corridas mensuales)"),
     ("superficie", "Parámetros de superficie"),
     ("mmif_aermet", "MMIF y AERMET"),
     ("validacion", "Validación con el IDEAM"),

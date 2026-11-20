@@ -8,12 +8,14 @@ services:
     build: { context: ., dockerfile: docker/Dockerfile, args: { NJ: "4" } }
     image: meteo-aermod:1.0
     ports: ["8501:8501"]
+    environment: { TZ: "<-05>5" }          # hora de Colombia (UTC-5)
     volumes: ["./proyectos:/proyectos", "./datos:/datos", "./config:/config"]
     restart: unless-stopped
   trabajador:
     image: meteo-aermod:1.0
     depends_on: [app]
     command: ["python", "-m", "meteo.trabajador"]
+    environment: { TZ: "<-05>5" }
     volumes: ["./proyectos:/proyectos", "./datos:/datos", "./config:/config"]
     shm_size: "2gb"
     ulimits: { stack: { soft: -1, hard: -1 } }
