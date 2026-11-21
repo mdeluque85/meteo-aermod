@@ -19,10 +19,13 @@ export NETCDF=$BASE/netcdf NETCDF_classic=1 WRFIO_NCD_LARGE_FILE_SUPPORT=1
 git clone --depth 1 --branch v4.6.1 --recurse-submodules https://github.com/wrf-model/WRF.git
 cd WRF
 printf '34\n1\n' | ./configure
+# Open MPI: los envoltorios mpif90/mpicc no aceptan -f90= ni -cc= (opciones de MPICH)
+sed -i -e 's/-f90=\$(SFC)//' -e 's/-cc=\$(SCC)//' configure.wrf
 sed -i -e "s/^\(DM_FC[[:space:]]*=.*\)$/\1 -fno-lto/" -e "s/^\(DM_CC[[:space:]]*=.*\)$/\1 -fno-lto/" configure.wrf
 ./compile em_real -j "$NJ" > compile.log 2>&1 || true
 for e in wrf.exe real.exe; do
-    [ -x "main/$e" ] || { tail -60 compile.log; echo "ERROR: no se generó $e"; exit 1; }
+    [ -x "main/$e" ] || { grep -iE -B2 -A3 "error|undefined" compile.log | tail -80; echo "ERROR: no se generó $e"; exit 1; }
+    ldd "main/$e" | grep -q libmpi || { echo "ERROR: $e no quedó enlazado con MPI"; exit 1; }
 done
 cd "$BASE"
 

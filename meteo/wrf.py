@@ -197,6 +197,9 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
     for exe, ok in [("real.exe", "SUCCESS COMPLETE REAL"), ("wrf.exe", "SUCCESS COMPLETE WRF")]:
         correr(f"ulimit -s unlimited; {mpi} ./{exe}", run, log)
         rsl = run / "rsl.error.0000"
+        if exe == "real.exe" and p.nucleos > 1 and rsl.exists() and not (run / f"rsl.error.{p.nucleos - 1:04d}").exists():
+            raise RuntimeError("MPI no repartió el trabajo entre los núcleos (corrieron copias independientes). "
+                               "Actualice la app desde GitHub y ejecute INICIAR.bat para recompilar.")
         if not (rsl.exists() and ok in rsl.read_text(errors="ignore")):
             if rsl.exists():
                 shutil.copy(rsl, p.carpeta / f"rsl_{exe}_{etiq}.txt")

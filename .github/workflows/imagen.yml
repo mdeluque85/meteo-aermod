@@ -26,4 +26,6 @@ jobs:
                      $WPS_DIR/ungrib.exe $WPS_DIR/metgrid.exe $MMIF_EXE $AERMET_EXE; do
               test -x "$f" && echo "OK $f" || { echo "FALTA $f"; exit 1; }
             done
-            python -c "import meteo.flujo, meteo.trabajador; print(\"python OK\")"'
+            python -c "import meteo.flujo, meteo.trabajador; print(\"python OK\")"
+            cd /tmp && printf "program t\nuse mpi\ninteger :: e, n\ncall MPI_Init(e)\ncall MPI_Comm_size(MPI_COMM_WORLD, n, e)\nif (n /= 2) stop 1\ncall MPI_Finalize(e)\nend program\n" > t.f90 \
+              && mpif90 t.f90 -o t && mpirun -np 2 ./t && echo "MPI reparte 2 procesos OK"'

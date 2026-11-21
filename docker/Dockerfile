@@ -1,5 +1,6 @@
 # =====================================================================
 #  Imagen de meteo-aermod: WRF 4.6.1 + WPS 4.6.0 + MMIF 4.1.1 + AERMET 24142 + app
+#  MPI: Open MPI (el MPICH 4.2 de Ubuntu 24.04 lanza copias independientes de 1 proceso en lugar de repartir el dominio).
 #  Ubuntu 24.04 trae GCC 13 por defecto, la versión con la que WRF/WPS compilan
 #  sin los arreglos que exigen GCC 14/15.
 #  Construcción: la hace INICIAR.bat la primera vez (1 a 2 horas).
@@ -12,11 +13,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
     BASE=/opt/meteo \
     NETCDF=/opt/meteo/netcdf \
     NETCDF_classic=1 \
-    WRFIO_NCD_LARGE_FILE_SUPPORT=1
+    WRFIO_NCD_LARGE_FILE_SUPPORT=1 \
+    OMPI_ALLOW_RUN_AS_ROOT=1 \
+    OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \
+    OMPI_MCA_btl_vader_single_copy_mechanism=none \
+    OMPI_MCA_rmaps_base_oversubscribe=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential gfortran m4 csh tcsh perl git wget curl file ca-certificates \
-        libnetcdf-dev libnetcdff-dev netcdf-bin libhdf5-dev mpich libmpich-dev \
+        libnetcdf-dev libnetcdff-dev netcdf-bin libhdf5-dev openmpi-bin libopenmpi-dev \
         python3 python3-venv python3-pip libgdal-dev gdal-bin \
     && rm -rf /var/lib/apt/lists/*
 
