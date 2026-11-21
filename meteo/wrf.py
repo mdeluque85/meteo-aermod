@@ -155,6 +155,13 @@ def trabajo_wrf(p):
     return d
 
 
+def _mpirun(n):
+    """MPICH (el de la imagen) no acepta --allow-run-as-root; Open MPI lo exige al correr como root."""
+    if not shutil.which("mpirun"): return ""
+    v = subprocess.run(["mpirun", "--version"], capture_output=True, text=True).stdout
+    return f"mpirun {'--allow-run-as-root ' if 'Open MPI' in v else ''}-np {n}"
+
+
 def correr_periodo(p, etiq, ini, fin, hf, log):
     salida = p.carpeta / "wrf" / "salidas" / etiq
     if (salida / ".listo").exists():
@@ -186,7 +193,7 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
                  ("__EY__", f"{fin.year}"), ("__EM__", f"{fin.month:02d}"), ("__ED__", f"{fin.day:02d}"), ("__HF__", f"{hf:02d}")]:
         t = t.replace(a, b)
     (run / "namelist.input").write_text(t)
-    mpi = f"mpirun --allow-run-as-root -np {p.nucleos}" if shutil.which("mpirun") else ""
+    mpi = _mpirun(p.nucleos)
     for exe, ok in [("real.exe", "SUCCESS COMPLETE REAL"), ("wrf.exe", "SUCCESS COMPLETE WRF")]:
         correr(f"ulimit -s unlimited; {mpi} ./{exe}", run, log)
         rsl = run / "rsl.error.0000"
