@@ -191,7 +191,11 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
         correr(f"ulimit -s unlimited; {mpi} ./{exe}", run, log)
         rsl = run / "rsl.error.0000"
         if not (rsl.exists() and ok in rsl.read_text(errors="ignore")):
-            shutil.copy(rsl, p.carpeta / f"rsl_{exe}_{etiq}.txt") if rsl.exists() else None
+            if rsl.exists():
+                shutil.copy(rsl, p.carpeta / f"rsl_{exe}_{etiq}.txt")
+                with open(log, "a") as fh:
+                    fh.write(f"\n--- últimas líneas de rsl.error.0000 ({exe}, {etiq}) ---\n")
+                    fh.write("\n".join(rsl.read_text(errors="ignore").splitlines()[-40:]) + "\n")
             raise RuntimeError(f"{exe} falló en {etiq} (ver rsl_{exe}_{etiq}.txt)")
     salida.mkdir(parents=True, exist_ok=True)
     for f in glob.glob(str(run / "wrfout_d02*")):
