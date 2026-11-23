@@ -37,32 +37,34 @@ def _km(a, b, c, d):
 
 
 def estaciones(p, log):
-    """Estaciones con datos del año dentro del radio, por variable."""
+    """Estaciones automáticas del catálogo del IDEAM dentro del radio que tienen datos del año, por variable.
+    (Agrupar directamente los conjuntos de observaciones por coordenadas no responde en datos.gov.co.)"""
     ini, fin = f"{p.anio}-01-01T00:00:00", f"{p.anio + 1}-01-01T00:00:00"
-    dlat = p.radio_km / 111.0; dlon = dlat / max(math.cos(math.radians(p.lat)), .2)
-    out = {}
-    for var, ds in DATASETS.items():
-        where = (f"fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}' AND latitud between {p.lat - dlat} and {p.lat + dlat}"
-                 f" AND longitud between {p.lon - dlon} and {p.lon + dlon}")
-        q = urllib.parse.urlencode({"$select": "codigoestacion,nombreestacion,latitud,longitud,count(*) AS n", "$where": where,
-                                    "$group": "codigoestacion,nombreestacion,latitud,longitud", "$limit": 500})
-        try:
-            filas = json.loads(_get(f"{DOM}/resource/{ds}.json?{q}"))
-        except Exception as e:
-            with open(log, "a") as fh: fh.write(f"IDEAM {var}: {e}\n")
-            continue
-        for r in filas:
-            la, lo = float(r["latitud"]), float(r["longitud"]); d = _km(p.lat, p.lon, la, lo)
-            if d <= p.radio_km and int(r["n"]) > 2000:
-                c = r["codigoestacion"].lstrip("0")
-                e = out.setdefault(c, dict(codigo=c, cod_original=r["codigoestacion"], nombre=r.get("nombreestacion", "").title(),
-                                           lat=la, lon=lo, dist_km=round(d, 1), variables=[]))
-                e["variables"].append(var)
-    return sorted(out.values(), key=lambda e: e["dist_km"])
+    cat = json.loads(_get(f"{DOM}/resource/hp9r-jxuu.json?$limit=50000"))
+    cand, vistos = [], set()
+    for r in cat:
+        try: la, lo = float(r["latitud"]), float(r["longitud"])
+        except (KeyError, ValueError): continue
+        d = _km(p.lat, p.lon, la, lo); cod = str(r.get("codigo", ""))
+        if d <= p.radio_km and "auto" in str(r.get("tecnologia", "")).lower() and cod not in vistos:
+            vistos.add(cod)
+            cand.append(dict(codigo=cod.lstrip("0"), cod_original=cod, nombre=str(r.get("nombre", cod)).title(), lat=la, lon=lo,
+                             altitud=r.get("altitud"), municipio=r.get("municipio"), dist_km=round(d, 1), variables=[]))
+    for e in sorted(cand, key=lambda e: e["dist_km"]):
+        for var, ds in DATASETS.items():
+            q = urllib.parse.urlencode({"$select": "count(*) AS n", "$where": f"codigoestacion = '{e['cod_original']}' AND "
+                                        f"fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"})
+            try:
+                n = int(json.loads(_get(f"{DOM}/resource/{ds}.json?{q}", intentos=2))[0]["n"])
+            except Exception as ex:
+                with open(log, "a") as fh: fh.write(f"IDEAM {e['codigo']} {var}: {ex}\n")
+                n = 0
+            if n > 2000: e["variables"].append(var)
+    return sorted([e for e in cand if e["variables"]], key=lambda e: e["dist_km"])
 
 
 def serie_horaria(p, est, var):
-    ini, fin = f"{p.anio}-01-01T00:00:00", f"{p.anio + 1}-01-01T00:00:00"
+    ini, fin = f"{p.anio}-01-01T05:00:00", f"{p.anio + 1}-01-01T05:00:00"
     where = f"codigoestacion = '{est['cod_original']}' AND fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"
     filas, off = [], 0
     while True:
@@ -76,7 +78,9 @@ def serie_horaria(p, est, var):
     d = pd.DataFrame(filas); d["t"] = pd.to_datetime(d.fechaobservacion); d["v"] = pd.to_numeric(d.valorobservado, errors="coerce")
     sen = d.codigosensor.value_counts().index[0]; d = d[d.codigosensor == sen].set_index("t").sort_index()
     h = d.v.resample("1h").first() if var == "dir_viento" else d.v.resample("1h").mean()
-    return h.reindex(pd.date_range(f"{p.anio}-01-01", f"{p.anio}-12-31 23:00", freq="1h"))   # hora local del IDEAM
+    # datos.gov.co publica las fechas del IDEAM en UTC (máxima temperatura a las 19 h): se llevan a hora local UTC-5
+    h.index = h.index - pd.Timedelta(hours=5)
+    return h.reindex(pd.date_range(f"{p.anio}-01-01", f"{p.anio}-12-31 23:00", freq="1h"))
 
 
 def extraer_wrf(wrfout, puntos):
