@@ -129,7 +129,7 @@ def _escala(ax, ext):
         ax.text(x0 + i * frac / 4, y0 + hgt + .03, s, ha="center", va="bottom", fontsize=6.5)
     ax.text(x0 + frac + .02, y0 + hgt / 2, u, ha="left", va="center", fontsize=6.5)
     den = w / ancho_m
-    den = next((n for n in [5000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 75000, 100000, 150000, 200000, 250000, 500000,
+    den = next((n for n in [5000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 75000, 100000, 150000, 200000, 250000, 300000, 400000, 500000, 750000,
                             1000000, 2000000, 2500000, 5000000, 10000000] if n >= den), den)
     ax.text(.5, .07, f"Escala 1:{den:,.0f}".replace(",", ".") + " · MAGNA-SIRGAS Origen Nacional (CTM12)", ha="center", va="center", fontsize=6)
 
