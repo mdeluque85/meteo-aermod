@@ -62,7 +62,8 @@
  ra_lw_physics      = 4,     4,      ! RRTMG
  ra_sw_physics      = 4,     4,      ! RRTMG
  radt               = 15,    15,
- bl_pbl_physics     = 1,     1,      ! YSU
+ bl_pbl_physics     = __PBL__,     __PBL__,      ! 1 = YSU, 5 = MYNN 2.5
+ topo_wind          = __TOPO__,     __TOPO__,     ! 1 = Jiménez y Dudhia (2012), solo con YSU
  sf_sfclay_physics  = 1,     1,      ! MM5 revisada
  sf_surface_physics = 2,     2,      ! Noah LSM
  num_soil_layers    = 4,

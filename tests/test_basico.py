@@ -40,3 +40,13 @@ def test_mapas_capas():
 def test_rango_meses():
     from meteo.informe import _rango
     assert _rango([12, 1, 2, 3]) == "diciembre a marzo" and _rango(range(4, 12)) == "abril a noviembre"
+
+
+def test_prueba_configuracion():
+    p = Proyecto("Prueba", 3.93, -73.73, 2025, id="p", pbl="mynn", meses=[1])
+    per = wrf.periodos_proyecto(p)
+    assert len(per) == 1 and per[0][0] == "2025-01" and per[0][3] == 6 and not p.anio_completo
+    q = Proyecto("Prueba", 3.93, -73.73, 2025, id="q")
+    assert len(wrf.periodos_proyecto(q)) == 12 and q.anio_completo and [x[3] for x in wrf.periodos_proyecto(q)][:11] == [0] * 11
+    t = (wrf.PLANTILLAS / "namelist.input").read_text()
+    assert "__PBL__" in t and "__TOPO__" in t

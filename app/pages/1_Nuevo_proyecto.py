@@ -42,6 +42,18 @@ nucleos = c2.slider("Núcleos del equipo para WRF", 1, max(os.cpu_count() or 4, 
 validar = c3.checkbox("Validar con estaciones del IDEAM", value=True)
 radio = st.slider("Radio de búsqueda de estaciones del IDEAM (km)", 20, 150, 60) if validar else 60
 
+with st.expander("Opciones avanzadas del modelo WRF (pruebas de configuración)"):
+    st.caption("Para comparar configuraciones contra el IDEAM antes de correr el año completo. Por defecto: YSU, sin corrección de relieve, 12 meses.")
+    a1, a2 = st.columns(2)
+    pbl = a1.radio("Capa límite planetaria", ["YSU (por defecto)", "MYNN 2.5"], help="MYNN suele representar mejor los vientos débiles nocturnos.")
+    topo = a2.checkbox("Corrección del viento por relieve (topo_wind, Jiménez y Dudhia)", value=False, disabled=pbl.startswith("MYNN"),
+                       help="Reduce la sobreestimación del viento en llanuras y valles. Solo funciona con YSU.")
+    MESES_N = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+    sel = st.multiselect("Meses a simular", MESES_N, default=MESES_N, help="Para una prueba rápida, deje solo un mes (por ejemplo enero).")
+    meses = [MESES_N.index(m) + 1 for m in sel] or list(range(1, 13))
+    if len(meses) < 12:
+        st.info(f"Prueba de configuración: se simulan {len(meses)} mes(es). Los archivos .SFC/.PFL cubrirán solo ese periodo.")
+
 st.markdown("##### Coberturas de la tierra (opcional, recomendado)")
 st.caption("Capa CORINE del proyecto (shapefile en .zip o GeoPackage) con el código de cobertura nivel 3 (p. ej. 231). "
            "Mejora la rugosidad y el albedo. Sin ella se usa el uso del suelo de WRF (6 km).")
@@ -69,7 +81,8 @@ if not CDSAPI_RC.exists():
 puede = bool(nombre.strip()) and dentro and CDSAPI_RC.exists()
 if st.button("▶  Correr", type="primary", disabled=not puede, use_container_width=True):
     p = Proyecto(nombre=nombre.strip(), lat=float(lat), lon=float(lon), anio=int(anio), nucleos=int(nucleos),
-                 validar=bool(validar), radio_km=float(radio))
+                 validar=bool(validar), radio_km=float(radio), pbl="mynn" if pbl.startswith("MYNN") else "ysu",
+                 topo_wind=int(bool(topo) and not pbl.startswith("MYNN")), meses=meses)
     p.id = nuevo_id(p.nombre, p.anio); p.carpeta.mkdir(parents=True)
     if arch:
         import geopandas as gpd

@@ -45,6 +45,9 @@ class Proyecto:
     radio_km: float = 60.0
     cobertura: str = ""            # ruta del archivo de coberturas CORINE (opcional)
     campo_cobertura: str = ""      # campo con el código CORINE (N3)
+    pbl: str = "ysu"               # capa límite: "ysu" (YSU) o "mynn" (MYNN 2.5)
+    topo_wind: int = 0             # 1 = corrección del viento por relieve no resuelto (Jiménez y Dudhia, 2012); solo con YSU
+    meses: list = field(default_factory=lambda: list(range(1, 13)))   # meses a simular (prueba de configuración = un mes)
     id: str = ""
     creado: str = field(default_factory=lambda: time.strftime("%Y-%m-%d %H:%M"))
 
@@ -58,7 +61,12 @@ class Proyecto:
 
     @classmethod
     def cargar(cls, carpeta):
-        return cls(**json.loads((Path(carpeta) / "proyecto.json").read_text()))
+        d = json.loads((Path(carpeta) / "proyecto.json").read_text())
+        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+
+    @property
+    def anio_completo(self):
+        return sorted(self.meses) == list(range(1, 13))
 
 
 def nuevo_id(nombre, anio):

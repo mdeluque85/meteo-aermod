@@ -112,17 +112,19 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
     h("2. Modelo de mesoescala WRF")
     p_("Debido a que, por lo general, en las áreas de los proyectos no existen estaciones meteorológicas con registro horario de todas las "
        f"variables requeridas por AERMET, la meteorología se generó con el modelo de mesoescala WRF (Weather Research and Forecasting) para "
-       f"el año {p.anio} completo, forzado con el reanálisis ERA5. La configuración se presenta en la {sig('Tabla')}.")
+       f"{'el año ' + str(p.anio) + ' completo' if p.anio_completo else 'los meses ' + ', '.join(MESES[m - 1] for m in sorted(p.meses)) + ' de ' + str(p.anio)}, forzado con el reanálisis ERA5. La configuración se presenta en la {sig('Tabla')}.")
     tabla("Configuración del modelo WRF", ["PARÁMETRO", "CONFIGURACIÓN"], [
         ["Versión", "WRF-ARW 4.6.1 / WPS 4.6.0"],
         ["Condiciones iniciales y de frontera", "Reanálisis ERA5 (ECMWF), niveles de presión y superficie, cada 3 horas"],
-        ["Periodo", f"1 de enero a 31 de diciembre de {p.anio}, en 12 corridas mensuales con 24 horas de ajuste que se descartan"],
+        ["Periodo", f"1 de enero a 31 de diciembre de {p.anio}, en 12 corridas mensuales con 24 horas de ajuste que se descartan" if p.anio_completo
+                    else f"{', '.join(MESES[m - 1] for m in sorted(p.meses))} de {p.anio} (prueba de configuración), con 24 horas de ajuste que se descartan"],
         ["Dominios", f"Dos dominios anidados centrados en el proyecto ({_n(p.lat, 3)}° N; {_n(abs(p.lon), 3)}° W): d01 de 18 km "
                      "(91 × 91 puntos) y d02 de 6 km (55 × 55 puntos), relación de anidamiento 3"],
         ["Proyección", "Mercator"], ["Niveles verticales", "45 niveles"],
         ["Uso del suelo", "CGLC-MODIS-LCZ (61 categorías)"], ["Microfísica", "Thompson (opción 8)"],
         ["Radiación de onda larga y corta", "RRTMG (opción 4)"], ["Capa superficial", "MM5 revisada (opción 1)"],
-        ["Modelo de suelo", "Noah (opción 2)"], ["Capa límite planetaria", "Yonsei University, YSU (opción 1)"],
+        ["Modelo de suelo", "Noah (opción 2)"], ["Capa límite planetaria", "MYNN 2.5 (opción 5)" if p.pbl == "mynn" else "Yonsei University, YSU (opción 1)"],
+        ["Corrección del viento por relieve", "Jiménez y Dudhia (topo_wind = 1)" if p.topo_wind and p.pbl != "mynn" else "No"],
         ["Cúmulos", "Grell-Freitas (opción 3) en ambos dominios"],
         ["Asimilación", "Nudging de análisis a ERA5 solo en d01 y fuera de la capa límite"]], [5.0, 10.6])
     if m("mapa_dominios_wrf.png", "Dominios de modelación del modelo WRF"): pass

@@ -190,7 +190,8 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
         os.symlink(f, run / os.path.basename(f))
     t = (PLANTILLAS / "namelist.input").read_text()
     for a, b in [("__SY__", f"{ini.year}"), ("__SM__", f"{ini.month:02d}"), ("__SD__", f"{ini.day:02d}"),
-                 ("__EY__", f"{fin.year}"), ("__EM__", f"{fin.month:02d}"), ("__ED__", f"{fin.day:02d}"), ("__HF__", f"{hf:02d}")]:
+                 ("__EY__", f"{fin.year}"), ("__EM__", f"{fin.month:02d}"), ("__ED__", f"{fin.day:02d}"), ("__HF__", f"{hf:02d}"),
+                 ("__PBL__", "5" if p.pbl == "mynn" else "1"), ("__TOPO__", str(int(p.topo_wind) if p.pbl != "mynn" else 0))]:
         t = t.replace(a, b)
     (run / "namelist.input").write_text(t)
     mpi = _mpirun(p.nucleos)
@@ -215,19 +216,32 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
     (salida / ".listo").write_text("ok")
 
 
+def periodos_proyecto(p):
+    """Periodos de los meses elegidos; si el mes siguiente no se simula, se extiende 6 h para completar el día en hora local."""
+    per = []
+    for etiq, ini, fin, hf in periodos_wrf(p.anio):
+        m = int(etiq[-2:])
+        if m in p.meses:
+            per.append((etiq, ini, fin, 6 if (m + 1) not in p.meses else hf))
+    return per
+
+
 def correr_anio(p, log, avance):
-    per = periodos_wrf(p.anio)
+    per = periodos_proyecto(p)
     espacio(p.carpeta, 20, "la simulación WRF (unos 15 GB)")
     for k, (etiq, ini, fin, hf) in enumerate(per):
         avance(k / len(per), f"Corriendo {etiq}")
         correr_periodo(p, etiq, ini, fin, hf, log)
-    avance(1.0, "Año completo")
+    avance(1.0, "Año completo" if p.anio_completo else f"{len(per)} mes(es) simulado(s)")
 
 
 def archivos_wrfout(p):
     """wrfout_d02 del año sin el día de arranque, en orden, incluido 00-06 UTC del 1-ene siguiente."""
     s = p.carpeta / "wrf" / "salidas"; out = []
-    for m in range(1, 13):
+    for m in sorted(p.meses):
         out += sorted(glob.glob(str(s / f"{p.anio}-{m:02d}" / f"wrfout_d02_{p.anio}-{m:02d}-*")))
-    out += sorted(glob.glob(str(s / f"{p.anio}-12" / f"wrfout_d02_{p.anio + 1}-01-01_*")))
+        if m < 12 and (m + 1) not in p.meses:
+            out += sorted(glob.glob(str(s / f"{p.anio}-{m:02d}" / f"wrfout_d02_{p.anio}-{m + 1:02d}-01_*")))
+    if 12 in p.meses:
+        out += sorted(glob.glob(str(s / f"{p.anio}-12" / f"wrfout_d02_{p.anio + 1}-01-01_*")))
     return out

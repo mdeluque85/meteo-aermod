@@ -51,7 +51,9 @@ def correr_proyecto(p):
         etapa("superficie", sup)
 
         def ma(a):
-            r = mmif_aermet.correr(p, wrf.archivos_wrfout(p), res, log, nombre=_corto(p))
+            m0, m1 = min(p.meses), max(p.meses)
+            fin = f"{p.anio + 1} 01 01 00" if m1 == 12 else f"{p.anio} {m1 + 1:02d} 01 00"
+            r = mmif_aermet.correr(p, wrf.archivos_wrfout(p), res, log, nombre=_corto(p), inicio=f"{p.anio} {m0:02d} 01 01", final=fin)
             json.dump(r, open(res / "aermet.json", "w"))
             for k in ("sfc", "pfl"): shutil.copy(r[k], res)
             return f"{r['horas']} horas, {r['pct_validas']} % con viento válido"
