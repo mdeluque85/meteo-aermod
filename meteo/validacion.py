@@ -1,7 +1,7 @@
 """Validación del WRF con estaciones automáticas del IDEAM (datos.gov.co) cercanas al proyecto.
 
 1. Busca las estaciones con datos del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
-2. Descarga las series y las lleva a valores horarios.
+2. Descarga las series mes a mes y las lleva a valores horarios.
 3. Extrae el WRF (d02) en la celda de cada estación y del proyecto.
 4. Calcula sesgo, error absoluto, RMSE, IOA y r, y los compara con los criterios de desempeño
    para terreno simple y para terreno complejo o costero.
@@ -16,14 +16,15 @@ CRITERIOS = {   # variable: (simple, complejo)
     "VV": (dict(sesgo=0.5, rmse=2.0, ioa=0.6), dict(sesgo=1.5, rmse=2.5)),
     "DV": (dict(sesgo=10, error=30), dict(sesgo=10, error=55)),
 }
+MAX_ESTACIONES = 12   # las más cercanas con datos (en ciudades hay decenas dentro del radio)
 NOMBRES = {"T": "Temperatura 2 m (°C)", "HR": "Humedad relativa (%)", "VV": "Velocidad viento 10 m (m/s)", "DV": "Dirección viento (°)"}
 
 
-def _get(url, intentos=4):
+def _get(url, intentos=4, timeout=180):
     for k in range(intentos):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "meteo-aermod/1.0"})
-            with urllib.request.urlopen(req, timeout=180) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
         except Exception:
             time.sleep(5 * (k + 1))
@@ -36,10 +37,18 @@ def _km(a, b, c, d):
     return 12742 * math.asin(math.sqrt(x))
 
 
+def _rango_mes(anio, m):
+    """Mes local en UTC (datos.gov.co publica en UTC; Colombia es UTC-5)."""
+    ini = f"{anio}-{m:02d}-01T05:00:00"
+    fin = f"{anio}-{m + 1:02d}-01T05:00:00" if m < 12 else f"{anio + 1}-01-01T05:00:00"
+    return ini, fin
+
+
 def estaciones(p, log):
     """Estaciones automáticas del catálogo del IDEAM dentro del radio que tienen datos del año, por variable.
-    (Agrupar directamente los conjuntos de observaciones por coordenadas no responde en datos.gov.co.)"""
-    ini, fin = f"{p.anio}-01-01T00:00:00", f"{p.anio + 1}-01-01T00:00:00"
+    No se usan conteos (count(*) sobre todo el año se vence en datos.gov.co): se pide un solo registro por
+    estación y variable, que responde en segundos."""
+    ini, fin = f"{p.anio}-01-01T05:00:00", f"{p.anio + 1}-01-01T05:00:00"
     cat = json.loads(_get(f"{DOM}/resource/hp9r-jxuu.json?$limit=50000"))
     cand, vistos = [], set()
     for r in cat:
@@ -50,29 +59,39 @@ def estaciones(p, log):
             vistos.add(cod)
             cand.append(dict(codigo=cod.lstrip("0"), cod_original=cod, nombre=str(r.get("nombre", cod)).title(), lat=la, lon=lo,
                              altitud=r.get("altitud"), municipio=r.get("municipio"), dist_km=round(d, 1), variables=[]))
+    con = 0
     for e in sorted(cand, key=lambda e: e["dist_km"]):
+        if con >= MAX_ESTACIONES: break
         for var, ds in DATASETS.items():
-            q = urllib.parse.urlencode({"$select": "count(*) AS n", "$where": f"codigoestacion = '{e['cod_original']}' AND "
+            q = urllib.parse.urlencode({"$select": "fechaobservacion", "$limit": 1, "$where": f"codigoestacion = '{e['cod_original']}' AND "
                                         f"fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"})
             try:
-                n = int(json.loads(_get(f"{DOM}/resource/{ds}.json?{q}", intentos=2))[0]["n"])
+                if json.loads(_get(f"{DOM}/resource/{ds}.json?{q}", intentos=3, timeout=60)): e["variables"].append(var)
             except Exception as ex:
                 with open(log, "a") as fh: fh.write(f"IDEAM {e['codigo']} {var}: {ex}\n")
-                n = 0
-            if n > 2000: e["variables"].append(var)
+        con += bool(e["variables"])
     return sorted([e for e in cand if e["variables"]], key=lambda e: e["dist_km"])
 
 
-def serie_horaria(p, est, var):
-    ini, fin = f"{p.anio}-01-01T05:00:00", f"{p.anio + 1}-01-01T05:00:00"
-    where = f"codigoestacion = '{est['cod_original']}' AND fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"
-    filas, off = [], 0
-    while True:
-        q = urllib.parse.urlencode({"$select": "fechaobservacion,valorobservado,codigosensor", "$where": where,
-                                    "$order": "fechaobservacion", "$limit": 50000, "$offset": off})
-        parte = json.loads(_get(f"{DOM}/resource/{DATASETS[var]}.json?{q}")); filas += parte
-        if len(parte) < 50000: break
-        off += 50000
+def serie_horaria(p, est, var, log=None):
+    """Serie horaria local del año, descargada mes a mes (consultas pequeñas que no se vencen)."""
+    filas = []
+    for m in range(1, 13):
+        ini, fin = _rango_mes(p.anio, m)
+        where = f"codigoestacion = '{est['cod_original']}' AND fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"
+        off = 0
+        while True:
+            q = urllib.parse.urlencode({"$select": "fechaobservacion,valorobservado,codigosensor", "$where": where,
+                                        "$order": "fechaobservacion", "$limit": 50000, "$offset": off})
+            try:
+                parte = json.loads(_get(f"{DOM}/resource/{DATASETS[var]}.json?{q}", intentos=3, timeout=90))
+            except Exception as ex:
+                if log:
+                    with open(log, "a") as fh: fh.write(f"IDEAM {est['codigo']} {var} mes {m}: {ex}\n")
+                break
+            filas += parte
+            if len(parte) < 50000: break
+            off += 50000
     if not filas:
         return None
     d = pd.DataFrame(filas); d["t"] = pd.to_datetime(d.fechaobservacion); d["v"] = pd.to_numeric(d.valorobservado, errors="coerce")
@@ -127,7 +146,7 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
     for k, e in enumerate(est):
         for var in e["variables"]:
             try:
-                s = serie_horaria(p, e, var)
+                s = serie_horaria(p, e, var, log)
             except Exception as ex:
                 with open(log, "a") as fh: fh.write(f"IDEAM {e['codigo']} {var}: {ex}\n")
                 continue
