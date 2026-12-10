@@ -43,6 +43,15 @@ def _pedir(get, url, cred):
         raise RuntimeError(f"DMC no respondió ({url.rsplit('/servicios/', 1)[-1]}): " + str(ex).split("?")[0])
 
 
+def _texto(v):
+    """Corrige nombres con doble codificación del servicio ("SÃ¡nchez" -> "Sánchez")."""
+    v = str(v).strip()
+    try:
+        return v.encode("latin-1").decode("utf-8") if "Ã" in v or "Â" in v else v
+    except UnicodeError:
+        return v
+
+
 def _km(a, b, c, d):
     p1, p2 = math.radians(a), math.radians(c)
     x = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(d - b) / 2) ** 2
@@ -58,7 +67,7 @@ def estaciones(lat, lon, radio_km, get, cred, maximo=12):
         d = _km(lat, lon, la, lo)
         if d <= radio_km:
             cod = str(e.get("codigoNacional"))
-            out.append(dict(codigo=cod, cod_original=cod, nombre=str(e.get("nombreEstacion", cod)), lat=la, lon=lo,
+            out.append(dict(codigo=cod, cod_original=cod, nombre=_texto(e.get("nombreEstacion", cod)), lat=la, lon=lo,
                             altitud=e.get("altura", ""), dist_km=round(d, 1), fuente="DMC", variables=list(VARIABLES)))
     return sorted(out, key=lambda e: e["dist_km"])[:maximo]
 
