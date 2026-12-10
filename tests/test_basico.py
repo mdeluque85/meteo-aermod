@@ -134,3 +134,21 @@ def test_dmc_credenciales_sin_token_en_errores(tmp_path):
         dmc.estaciones(-33.4, -70.6, 50, falla, dmc.credenciales(tmp_path))
     except RuntimeError as ex:
         assert "SECRETO123" not in str(ex) and "a@b.cl" not in str(ex)
+
+
+def test_smn_lectura(tmp_path):
+    from meteo import smn
+    (tmp_path / "smn_estaciones.txt").write_text(
+        "NOMBRE                         PROVINCIA                              LATITUD          LONGITUD       ALTURA  NRO   NroOACI\n"
+        "                                                                    [gr]    [min]    [gr]    [min]       [m]\n"
+        "AEROPARQUE AERO                CAPITAL FEDERAL                      -34      33       -58      25          6  87582 SABE\n",
+        encoding="latin-1")
+    est = smn.estaciones(-34.6, -58.38, 30, None, tmp_path)
+    assert est[0]["codigo"] == "87582" and est[0]["dist_km"] < 10
+    txt = ("FECHA     HORA  TEMP   HUM   PNM    DD    FF     NOMBRE\n         [HOA]  [ºC]   [%]  [hPa]  [gr] [km/hr]\n"
+           "15012025     0  25.3   72  1009.7  100   36     AEROPARQUE AERO\n"
+           "15012025     1  25.3   76            0    0     AEROPARQUE AERO\n")
+    d = smn.leer_dia(txt)
+    h = smn.serie(est[0], d, 2025, -3)
+    assert h.loc["2025-01-15 00:00", "T"] == 25.3 and h.loc["2025-01-15 00:00", "VV"] == 10 and h.loc["2025-01-15 00:00", "DV"] == 100
+    assert h.loc["2025-01-15 01:00", "VV"] == 0 and h["DV"].isna().loc["2025-01-15 01:00"] and h["HR"].loc["2025-01-15 01:00"] == 76

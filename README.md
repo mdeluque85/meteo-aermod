@@ -38,7 +38,7 @@ Las siguientes veces, `INICIAR.bat` abre la app en segundos. `DETENER.bat` la ap
    - Nombre del proyecto.
    - Coordenadas geográficas, planas CTM12 (Colombia) o UTM. La app detecta el país, la zona horaria (hora estándar local) y el sistema de coordenadas planas.
    - Año a modelar y núcleos del equipo.
-   - Validación con estaciones (sí/no) y radio de búsqueda: IDEAM en Colombia, INMET en Brasil, DMC en Chile (con cuenta gratuita del portal, guardada en Configuración), NOAA ISD en los demás países y como respaldo.
+   - Validación con estaciones (sí/no) y radio de búsqueda: IDEAM en Colombia, INMET en Brasil, DMC en Chile (con cuenta gratuita del portal, guardada en Configuración), SMN en Argentina (archivos horarios diarios abiertos), NOAA ISD en los demás países y como respaldo.
    - Opcional: CSV con datos horarios propios (estación del proyecto o datos comprados al servicio nacional); hay plantilla en la app.
    - Opcional: capa de coberturas CORINE del proyecto (`.zip` con shapefile o `.gpkg`) y el campo con el código N3.
 2. **Correr**. El proyecto entra en cola y corre en segundo plano.
