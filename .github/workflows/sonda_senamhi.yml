@@ -1,0 +1,26 @@
+name: Sonda SENAMHI Peru (temporal)
+on: workflow_dispatch
+jobs:
+  sonda:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import urllib.request, re
+          get = lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 meteo-aermod"}), timeout=60).read().decode("utf-8", "ignore")
+          try:
+              h = get("https://www.senamhi.gob.pe/mapas/mapa-estaciones-2/")
+              print("MAPA", len(h)); print(re.findall(r"captcha|recaptcha", h, re.I)[:3])
+              i = h.find("cate_esta"); print(h[max(0, i-1500):i+800])
+              m = re.search(r"var\s+(\w*est\w*)\s*=\s*\[", h, re.I); print("var", m.group(1) if m else None)
+              k = h.find("[{"); print(h[k:k+1500])
+          except Exception as ex: print("MAPA ERROR", ex)
+          for q in ["estaciones=112233&CBOFiltro=202501&t_e=M&estado=AUTOMATICA&cod_old=&cate_esta=EAA&soloAlt=292",
+                    "estaciones=112233&CBOFiltro=202406&t_e=M&estado=AUTOMATICA&cod_old=&cate_esta=EAA&soloAlt=292"]:
+              try:
+                  t = get("https://www.senamhi.gob.pe/mapas/mapa-estaciones-2/_dato_esta_tipo02.php?" + q)
+                  print(q[:40], len(t), re.findall(r"captcha", t, re.I)[:2])
+                  filas = re.findall(r"<tr[^>]*>(.*?)</tr>", t, re.S)
+                  print(len(filas)); [print(re.sub(r"<[^>]+>", "|", f).replace("\n", "")[:200]) for f in filas[:6]]
+              except Exception as ex: print("DATO ERROR", ex)
+          PY
