@@ -1,0 +1,25 @@
+name: Sonda SMN Argentina (temporal)
+on: workflow_dispatch
+jobs:
+  sonda:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import urllib.request, datetime as dt
+          hoy = dt.date.today()
+          fechas = [hoy - dt.timedelta(days=d) for d in (1, 30, 180, 300, 360, 364, 366, 400, 500, 800)] + [dt.date(2024, 6, 15), dt.date(2025, 1, 15), dt.date(2018, 1, 15)]
+          for f in fechas:
+              u = f"https://ssl.smn.gob.ar/dpd/descarga_opendata.php?file=observaciones/datohorario{f:%Y%m%d}.txt"
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "meteo-aermod/1.0"}), timeout=60)
+                  b = r.read(); print(f, r.status, len(b), repr(b[:250]))
+              except Exception as ex:
+                  print(f, "ERROR", ex)
+          for u in ["https://ssl.smn.gob.ar/dpd/zipopendata.php?dato=datohorario", "https://www.smn.gob.ar/descarga-de-datos"]:
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "meteo-aermod/1.0"}), timeout=60)
+                  b = r.read(); print(u, r.status, len(b), repr(b[:200]))
+              except Exception as ex:
+                  print(u, "ERROR", ex)
+          PY
