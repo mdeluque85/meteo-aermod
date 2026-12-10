@@ -47,10 +47,15 @@ def preparar_geog(log, avance):
 
 
 # ------------------------------------------------------------------ dominios
+def proyeccion(lat):
+    """Mercator cerca del ecuador; Lambert conforme en latitudes medias (sur de Sudamérica, norte de México)."""
+    return "mercator" if abs(lat) <= 20 else "lambert"
+
+
 def _wps_nml(p, ini, fin, prefijo):
     t = (PLANTILLAS / "namelist.wps").read_text()
     for a, b in [("__INICIO__", ini), ("__FIN__", fin), ("__PREFIJO__", prefijo), ("__GEOG__", f"{GEOG}/"),
-                 ("__LAT__", f"{p.lat:.4f}"), ("__LON__", f"{p.lon:.4f}")]:
+                 ("__LAT__", f"{p.lat:.4f}"), ("__LON__", f"{p.lon:.4f}"), ("__PROY__", proyeccion(p.lat))]:
         t = t.replace(a, b)
     return t
 

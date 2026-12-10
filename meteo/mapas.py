@@ -1,14 +1,15 @@
 """Mapas en el formato de plancha de SERUANS (el mismo del EIA de Santo Tomás).
 
-Hoja horizontal con doble marco, imagen satelital con coordenadas CTM12 abajo y a la izquierda, rosa de los vientos,
-dos mapas de localización (Colombia por departamentos y municipios alrededor del proyecto) y franja inferior con
-tres cajas: título y escala, convenciones generales y convenciones temáticas.
+Hoja horizontal con doble marco, imagen satelital con coordenadas planas abajo y a la izquierda (CTM12 en Colombia,
+UTM en los demás países), rosa de los vientos, dos mapas de localización (país por departamentos o estados y
+municipios o estados alrededor del proyecto) y franja inferior con tres cajas: título y escala, convenciones
+generales y convenciones temáticas.
 
 Mapas del proyecto:
   mapa_punto_wrf.png     punto de extracción y celda de 6 km del dominio d02
   mapa_dominios_wrf.png  dominios d01 (18 km) y d02 (6 km)
   mapa_coberturas.png    coberturas usadas en los parámetros de superficie (1 km y 10 x 10 km, 12 sectores)
-  mapa_estaciones.png    estaciones del IDEAM usadas en la validación
+  mapa_estaciones.png    estaciones (IDEAM o NOAA ISD) usadas en la validación
 """
 import warnings; warnings.filterwarnings("ignore")
 import hashlib, io, math, os, textwrap
@@ -22,7 +23,8 @@ from matplotlib.patches import Patch, Rectangle, Circle, Polygon
 import geopandas as gpd
 from shapely.geometry import box, Point
 
-CRS = 9377
+CRS = 9377          # se cambia por proyecto con _usar(p): CTM12 en Colombia, UTM en los demás países
+PAIS = "COL"
 DATOS = Path(__file__).parent / "datos"
 CACHE = Path(os.environ.get("METEO_DATOS", "/tmp")) / "satelite"
 HALO = [pe.withStroke(linewidth=2, foreground="#222")]
@@ -33,6 +35,26 @@ _capas = {}
 def _capa(n):
     if n not in _capas: _capas[n] = gpd.read_file(DATOS / n)
     return _capas[n]
+
+def _usar(p):
+    global CRS, PAIS
+    CRS = int(getattr(p, "epsg", 0) or 9377); PAIS = getattr(p, "pais", "") or "COL"
+
+
+def _locales():
+    """Límites locales en el CRS del proyecto: municipios en Colombia, estados o provincias en los demás países."""
+    k = f"locales_{PAIS}_{CRS}"
+    if k not in _capas:
+        if PAIS == "COL":
+            _capas[k] = _capa("municipios.gpkg").to_crs(CRS).rename(columns={"MPIO_CNMBR": "nombre"})
+        else:
+            E = _capa("latam_estados.gpkg"); _capas[k] = E.to_crs(CRS)
+    return _capas[k]
+
+
+def _gen():
+    return [(Line2D([], [], color="#8a8a8a", lw=1.2, ls="--"), "Límite municipal" if PAIS == "COL" else "Límite de estado o provincia")]
+
 
 def _xy(lat, lon):
     return gpd.GeoSeries([Point(lon, lat)], crs=4326).to_crs(CRS)[0]
@@ -131,10 +153,32 @@ def _escala(ax, ext):
     den = w / ancho_m
     den = next((n for n in [5000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 75000, 100000, 150000, 200000, 250000, 300000, 400000, 500000, 750000,
                             1000000, 2000000, 2500000, 5000000, 10000000] if n >= den), den)
-    ax.text(.5, .07, f"Escala 1:{den:,.0f}".replace(",", ".") + " · MAGNA-SIRGAS Origen Nacional (CTM12)", ha="center", va="center", fontsize=6)
+    from .region import nombre_crs
+    ax.text(.5, .07, f"Escala 1:{den:,.0f}".replace(",", ".") + f" · {nombre_crs(CRS)}", ha="center", va="center", fontsize=6)
+
+
+def _loc1_pais(fig, lat, lon):
+    from .region import nombre_pais
+    ax = fig.add_axes(LOC1); ax.set_facecolor("#cfe8f3")
+    Pz = _capa("latam_paises.gpkg"); E = _capa("latam_estados.gpkg"); E = E[E.iso == PAIS].copy()
+    x0, y0, x1, y1 = (E.total_bounds if len(E) else (lon - 8, lat - 8, lon + 8, lat + 8))
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2; r = LOC1[2] * FW / (LOC1[3] * FH)
+    hw = max((x1 - x0) * .6, (y1 - y0) * .6 * r, 4); hh = hw / r
+    Pz.plot(ax=ax, color="#f4efe6", edgecolor="#9e9e9e", lw=.4)
+    pal = ["#f7c6c7", "#c9e4c5", "#fde2b8", "#d7d1f0", "#c8e6f5", "#f9f3b5", "#e6d3c3"]
+    E["c"] = [pal[i % len(pal)] for i in range(len(E))]; E.plot(ax=ax, color=E.c, edgecolor="#8d8d8d", lw=.3)
+    ax.plot(lon, lat, "o", ms=4.5, mfc="#e53935", mec="k", mew=.4, zorder=5)
+    ax.annotate("PROYECTO", (lon, lat), xytext=(lon + hw * .35, lat + hh * .25), fontsize=5.5, fontweight="bold",
+                arrowprops=dict(arrowstyle="-", color="k", lw=.6))
+    ax.text(cx, y1 + (hh - (y1 - y0) / 2) * .25 if y1 < cy + hh * .9 else cy - hh * .9, nombre_pais(PAIS).upper(), fontsize=6,
+            fontweight="bold", color="#37474f", ha="center")
+    ax.set_xlim(cx - hw, cx + hw); ax.set_ylim(cy - hh, cy + hh); ax.set_aspect("auto"); ax.set_xticks([]); ax.set_yticks([])
+    for s_ in ax.spines.values(): s_.set_lw(1); s_.set_color("#222")
 
 
 def _loc1(fig, lat, lon):
+    if PAIS != "COL":
+        return _loc1_pais(fig, lat, lon)
     ax = fig.add_axes(LOC1); ax.set_facecolor("#cfe8f3")
     _capa("paises.gpkg").plot(ax=ax, color="#f4efe6", edgecolor="#9e9e9e", lw=.4)
     D = _capa("departamentos.gpkg").copy()
@@ -154,9 +198,10 @@ def _loc1(fig, lat, lon):
 
 def _loc2(fig, P, ext):
     ax = fig.add_axes(LOC2); ax.set_facecolor("#cfe8f3")
-    M = _capa("municipios.gpkg")
+    M = _locales()
     aqui = M[M.contains(P)]
-    w = min(max(60000, (ext[2] - ext[0]) * 1.4), 400000); h = w * (LOC2[3] * FH) / (LOC2[2] * FW)
+    wmin, wmax = (60000, 400000) if PAIS == "COL" else (250000, 1200000)
+    w = min(max(wmin, (ext[2] - ext[0]) * (1.4 if PAIS == "COL" else 4)), wmax); h = w * (LOC2[3] * FH) / (LOC2[2] * FW)
     vis = M[M.intersects(box(P.x - w / 2, P.y - h / 2, P.x + w / 2, P.y + h / 2))].copy()
     pal = ["#f3d1e3", "#d7d1f0", "#fde2b8", "#c9e4c5", "#f9f3b5", "#e6d3c3", "#c8e6f5"]
     vis["c"] = [pal[i % len(pal)] for i in range(len(vis))]
@@ -168,8 +213,8 @@ def _loc2(fig, P, ext):
         for r in vis.itertuples():
             q = r.geometry.representative_point()
             if abs(q.x - P.x) < w / 2 * .9 and abs(q.y - P.y) < h / 2 * .9:
-                es = len(aqui) and r.MPIO_CNMBR == aqui.MPIO_CNMBR.iloc[0]
-                ax.text(q.x, q.y, r.MPIO_CNMBR, fontsize=4.6, ha="center", va="center", color="#263238",
+                es = len(aqui) and r.nombre == aqui.nombre.iloc[0]
+                ax.text(q.x, q.y, r.nombre, fontsize=4.6, ha="center", va="center", color="#263238",
                         fontweight="bold" if es else "normal", zorder=7)
     ax.set_xlim(P.x - w / 2, P.x + w / 2); ax.set_ylim(P.y - h / 2, P.y + h / 2); ax.set_xticks([]); ax.set_yticks([])
     for s in ax.spines.values(): s.set_lw(1); s.set_color("#222")
@@ -194,7 +239,7 @@ def plancha(dibujar, tematicas, salida, ext, lat, lon, titulo="", municipios=Tru
     ax = fig.add_axes(MAP)
     ax.imshow(satelite(ext), extent=(ext[0], ext[2], ext[1], ext[3]), zorder=0)
     if municipios:
-        M = _capa("municipios.gpkg"); M[M.intersects(box(*ext))].boundary.plot(ax=ax, color=C_MPIO, lw=.7, ls="--", zorder=2)
+        M = _locales(); M[M.intersects(box(*ext))].boundary.plot(ax=ax, color=C_MPIO, lw=.7, ls="--", zorder=2)
     dibujar(ax)
     ax.plot(P.x, P.y, "*", ms=15, mfc=C_PROY, mec="w", mew=.9, zorder=20)
     ax.set_xlim(ext[0], ext[2]); ax.set_ylim(ext[1], ext[3]); ax.set_aspect("equal")
@@ -205,7 +250,7 @@ def plancha(dibujar, tematicas, salida, ext, lat, lon, titulo="", municipios=Tru
     b1.text(.5, .7, "\n".join(textwrap.wrap(titulo.upper(), 40)), ha="center", va="center", fontsize=8.5, fontweight="bold", linespacing=1.35)
     _escala(b1, ext)
     for a in fig.axes: _limpio(a)
-    _leyenda(_caja(fig, B2), "CONVENCIONES GENERALES", (GEN if municipios else []) + list(generales))
+    _leyenda(_caja(fig, B2), "CONVENCIONES GENERALES", (_gen() if municipios else []) + list(generales))
     L = 34 if len(tematicas) <= 17 else 29
     items = [H_PROY] + [(h, t if len(t) <= L else t[:L - 1] + "…") for h, t in tematicas]; n = len(items)
     nc = 1 if n <= 6 else 2 if n <= 18 else 3; fs = 7 if n <= 10 else 6.0 if n <= 18 else 4.8
@@ -236,6 +281,7 @@ def _poligono_celda(m, j, i):
 
 
 def mapa_punto_wrf(p, geo_em_d02, salida):
+    _usar(p)
     m = _malla(geo_em_d02); j, i = _celda(m, p.lat, p.lon)
     pc = _xy(m["lat"][j, i], m["lon"][j, i]); P = _xy(p.lat, p.lon)
     cel = _poligono_celda(m, j, i)
@@ -251,6 +297,7 @@ def mapa_punto_wrf(p, geo_em_d02, salida):
 
 
 def mapa_dominios(p, geo_em_d01, geo_em_d02, salida):
+    _usar(p)
     from pyproj import Transformer
     t = Transformer.from_crs(4326, CRS, always_xy=True)
     marcos = []
@@ -264,7 +311,7 @@ def mapa_dominios(p, geo_em_d01, geo_em_d02, salida):
     e = (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
     col = ["#ffd54f", "#00e5ff"]
     def d(ax):
-        _capa("departamentos.gpkg").to_crs(CRS).boundary.plot(ax=ax, color=C_MPIO, lw=.6, alpha=.8, zorder=2)
+        (_capa("departamentos.gpkg") if PAIS == "COL" else _capa("latam_estados.gpkg")).to_crs(CRS).boundary.plot(ax=ax, color=C_MPIO, lw=.6, alpha=.8, zorder=2)
         for (pol, dx, sh), c, n in zip(marcos, col, ["d01", "d02"]):
             ax.add_patch(Polygon(pol, fc="none", ec=c, lw=2, zorder=8))
             x0 = min(x for x, _ in pol); y1 = max(y for _, y in pol)
@@ -311,6 +358,7 @@ def _sectores(ax, P):
 
 
 def mapa_coberturas(p, geo_em_d02, salida):
+    _usar(p)
     P = _xy(p.lat, p.lon); e = (P.x - 5600, P.y - 5600, P.x + 5600, P.y + 5600)
     tem = []
     if p.cobertura and Path(p.cobertura).exists():
@@ -344,6 +392,7 @@ def mapa_coberturas(p, geo_em_d02, salida):
 
 
 def mapa_estaciones(p, est, salida):
+    _usar(p)
     P = _xy(p.lat, p.lon)
     pts = [(_xy(e["lat"], e["lon"]), e) for e in est]
     R = p.radio_km * 1000
@@ -355,6 +404,8 @@ def mapa_estaciones(p, est, salida):
             ax.plot(q.x, q.y, "s", ms=8, mfc="#26c6da", mec="k", zorder=10)
             ax.annotate(f"{e['nombre']}\n({e['dist_km']:.0f} km)".replace(".", ","), (q.x, q.y), xytext=(6, 5), textcoords="offset points",
                         fontsize=6.5, color="w", fontweight="bold", zorder=11, path_effects=HALO)
-    plancha(d, [(Line2D([], [], ls="", marker="s", ms=8, mfc="#26c6da", mec="k"), f"Estación del IDEAM ({len(est)})"),
+    from .validacion import fuente_txt
+    ft = fuente_txt(est)
+    plancha(d, [(Line2D([], [], ls="", marker="s", ms=8, mfc="#26c6da", mec="k"), f"Estación {ft} ({len(est)})"),
                 (Patch(fc="none", ec="#00e5ff", ls="--", lw=1.4), f"Radio de búsqueda ({p.radio_km:.0f} km)")],
-            salida, e_, p.lat, p.lon, titulo="Estaciones del IDEAM empleadas en la validación de la meteorología")
+            salida, e_, p.lat, p.lon, titulo=f"Estaciones {ft} empleadas en la validación de la meteorología")

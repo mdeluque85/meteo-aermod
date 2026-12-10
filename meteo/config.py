@@ -11,7 +11,6 @@ MMIF_EXE = os.environ.get("MMIF_EXE", "/opt/meteo/bin/mmif")
 AERMET_EXE = os.environ.get("AERMET_EXE", "/opt/meteo/bin/aermet")
 CDSAPI_RC = Path(os.environ.get("CDSAPI_RC", str(Path.home() / ".cdsapirc")))
 PLANTILLAS = Path(__file__).parent / "plantillas"
-ZONA_HORARIA = -5                     # Colombia, sin horario de verano
 
 # Dominios: d01 18 km (91 x 91) y d02 6 km (55 x 55) centrados en el proyecto
 DOMINIO = dict(dx=18000, e_we=(91, 55), i_parent_start=37, ratio=3)
@@ -23,7 +22,7 @@ ETAPAS = [
     ("wrf", "Simulación WRF (12 corridas mensuales)"),
     ("superficie", "Parámetros de superficie"),
     ("mmif_aermet", "MMIF y AERMET"),
-    ("validacion", "Validación con el IDEAM"),
+    ("validacion", "Validación con estaciones"),
     ("informe", "Gráficas, mapas e informe"),
     ("paquete", "Paquete de resultados"),
 ]
@@ -48,8 +47,28 @@ class Proyecto:
     pbl: str = "ysu"               # capa límite: "ysu" (YSU) o "mynn" (MYNN 2.5)
     topo_wind: int = 0             # 1 = corrección del viento por relieve no resuelto (Jiménez y Dudhia, 2012); solo con YSU
     meses: list = field(default_factory=lambda: list(range(1, 13)))   # meses a simular (prueba de configuración = un mes)
+    meses_latentes: list = field(default_factory=list)   # meses de vegetación latente (vacío = automáticos)
+    pais: str = ""                 # ISO3; se calcula con las coordenadas
+    tz: str = ""                   # zona horaria IANA del punto
+    utc: float = None              # desfase estándar (LST) usado por MMIF, AERMET y la validación
+    epsg: int = 0                  # coordenadas planas: CTM12 en Colombia, UTM WGS84 en los demás países
     id: str = ""
     creado: str = field(default_factory=lambda: time.strftime("%Y-%m-%d %H:%M"))
+
+    def __post_init__(self):
+        if self.utc is None or not self.pais or not self.epsg:
+            try:
+                from .region import info
+                r = info(self.lat, self.lon, self.anio)
+            except Exception:                      # sin capas o sin timezonefinder: valores de Colombia
+                r = dict(pais="COL", tz="America/Bogota", utc=-5, epsg=9377)
+            self.pais = self.pais or r["pais"]; self.tz = self.tz or r["tz"]
+            self.utc = r["utc"] if self.utc is None else self.utc; self.epsg = self.epsg or r["epsg"]
+
+    @property
+    def utc_txt(self):
+        u = self.utc; h = int(abs(u)); m = int(round((abs(u) - h) * 60))
+        return f"UTC{'-' if u < 0 else '+'}{h}" + (f":{m:02d}" if m else "")
 
     @property
     def carpeta(self) -> Path:

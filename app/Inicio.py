@@ -5,12 +5,13 @@ import streamlit as st
 from comun import encabezado, GENERAL
 from meteo.config import CDSAPI_RC, DATOS, listar_proyectos
 
-encabezado("Meteorología para AERMOD", "Seruans · WRF 4.6.1 → MMIF 4.1.1 → AERMET 24142 · Colombia")
+encabezado("Meteorología para AERMOD", "Seruans · WRF 4.6.1 → MMIF 4.1.1 → AERMET 24142 · Latinoamérica y el Caribe")
 
 st.markdown("""
-Esta herramienta genera el **año meteorológico** que necesita AERMOD para cualquier proyecto en Colombia:
+Esta herramienta genera el **año meteorológico** que necesita AERMOD para cualquier proyecto en Latinoamérica y el Caribe:
 descarga ERA5, corre WRF a 6 km centrado en el proyecto, calcula los parámetros de superficie con el método de
-AERSURFACE, procesa con MMIF y AERMET y, si hay estaciones del IDEAM cerca, valida el modelo.
+AERSURFACE, procesa con MMIF y AERMET y valida el modelo con estaciones cercanas (IDEAM en Colombia, NOAA ISD en los
+demás países). El país, la zona horaria y las coordenadas planas se detectan solos.
 
 **Lo que entrega:** los archivos `.SFC` y `.PFL` para AERMOD, las gráficas (rosas, temperatura, lluvia, capa de mezcla,
 estabilidad), la validación y un informe en Word, todo en un solo `.zip`.
@@ -27,7 +28,7 @@ c3.markdown(f"<div class='tarjeta'><b>Proyectos</b><br>{len(proy)} en total · {
 st.subheader("Cómo se usa")
 st.markdown("""
 1. **Configuración**: pega una sola vez tu clave de Copernicus (ERA5).
-2. **Nuevo proyecto**: nombre, coordenadas, año y, si la tienes, la capa de coberturas CORINE del proyecto. Clic en **Correr**.
+2. **Nuevo proyecto**: nombre, coordenadas, año y, si la tienes, la capa de coberturas CORINE Land Cover del proyecto. Clic en **Correr**.
 3. **Proyectos**: mira el avance. Un año completo tarda de uno a varios días según los núcleos del equipo.
    Puedes cerrar el navegador o apagar el equipo: al volver a iniciar, sigue donde iba.
 4. Cuando termine, descarga el `.zip` con los resultados.

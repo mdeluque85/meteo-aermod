@@ -23,8 +23,9 @@ for p, e in proy:
                 if v["estado"] == "corriendo":
                     st.progress(min(max(v.get("avance", 0), 0), 1))
         with c2:
-            st.caption(f"Coordenadas: {p.lat:.4f}, {p.lon:.4f}")
-            st.caption(f"Núcleos: {p.nucleos} · Validación IDEAM: {'sí' if p.validar else 'no'}")
+            from meteo.region import nombre_pais
+            st.caption(f"{nombre_pais(p.pais)} · {p.lat:.4f}, {p.lon:.4f} · {p.utc_txt}")
+            st.caption(f"Núcleos: {p.nucleos} · Validación con estaciones: {'sí' if p.validar else 'no'}")
             st.caption(f"Creado: {p.creado}" + (f" · Terminado: {e['fin']}" if e.get("fin") else ""))
             z = p.carpeta / f"{p.id}_meteorologia_AERMOD.zip"
             if z.exists():

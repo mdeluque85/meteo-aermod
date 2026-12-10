@@ -50,3 +50,36 @@ def test_prueba_configuracion():
     assert len(wrf.periodos_proyecto(q)) == 12 and q.anio_completo and [x[3] for x in wrf.periodos_proyecto(q)][:11] == [0] * 11
     t = (wrf.PLANTILLAS / "namelist.input").read_text()
     assert "__PBL__" in t and "__TOPO__" in t
+
+
+def test_region_latinoamerica():
+    from meteo import region
+    casos = {(7.158, -73.288): ("COL", -5, 9377), (-12.05, -77.04): ("PER", -5, 32718), (-33.45, -70.66): ("CHL", -4, 32719),
+             (19.43, -99.13): ("MEX", -6, 32614), (-23.55, -46.63): ("BRA", -3, 32723), (-34.6, -58.38): ("ARG", -3, 32721)}
+    for (la, lo), (iso, utc, epsg) in casos.items():
+        r = region.info(la, lo, 2025)
+        assert (r["pais"], r["utc"], r["epsg"]) == (iso, utc, epsg), (la, lo, r)
+    assert region.pais(40.4, -3.7) is None                        # Madrid: fuera de la región
+    p = Proyecto("Lima", -12.05, -77.04, 2025, id="lima")
+    assert p.pais == "PER" and p.utc == -5 and p.utc_txt == "UTC-5"
+
+
+def test_proyeccion_y_temporadas():
+    from meteo import superficie
+    assert wrf.proyeccion(7) == "mercator" and wrf.proyeccion(-33) == "lambert"
+    assert superficie.meses_latentes(-33.4) == [6, 7, 8] and superficie.meses_latentes(25.7) == [12, 1, 2]
+    lluvia = {m: (20 if m in (1, 2, 12) else 150) for m in range(1, 13)}
+    assert superficie.meses_latentes(7.2, lluvia) == [1, 2, 12]
+    t = wrf._wps_nml(Proyecto("S", -33.45, -70.66, 2025, id="s"), "2025-01-01_00:00:00", "2025-01-02_00:00:00", "ERA5PL")
+    assert "map_proj  = 'lambert'" in t and "__" not in t
+
+
+def test_isd_lectura():
+    from meteo import isd
+    csv = (b'"STATION","DATE","SOURCE","LATITUDE","LONGITUDE","ELEVATION","NAME","REPORT_TYPE","CALL_SIGN","QUALITY_CONTROL","WND","CIG","VIS","TMP","DEW"\n'
+           b'"84628099999","2025-01-01T05:00:00","4","-12.0","-77.1","13","LIMA","FM-15","SPJC","V020","180,1,N,0041,1","x","x","+0215,1","+0180,1"\n'
+           b'"84628099999","2025-01-01T05:20:00","4","-12.0","-77.1","13","LIMA","FM-16","SPJC","V020","200,1,N,0080,1","x","x","+0300,1","+0180,1"\n'
+           b'"84628099999","2025-01-01T06:00:00","4","-12.0","-77.1","13","LIMA","FM-15","SPJC","V020","999,9,C,0000,1","x","x","+9999,9","+0180,1"\n')
+    h = isd.leer(csv, -5)
+    assert h.loc["2025-01-01 00:00", "T"] == 21.5 and h.loc["2025-01-01 00:00", "VV"] == 4.1 and h.loc["2025-01-01 00:00", "DV"] == 180
+    assert h.loc["2025-01-01 01:00", "VV"] == 0.0 and h["T"].isna().sum() == 1

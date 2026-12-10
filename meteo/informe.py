@@ -1,5 +1,5 @@
 """Informe meteorológico (Word) con la misma estructura de la sección de meteorología del anexo del modelo de Santo Tomás:
-WRF, MMIF y AERMET, parámetros de superficie, caracterización del año y validación con el IDEAM, con mapas y gráficas."""
+WRF, MMIF y AERMET, parámetros de superficie, caracterización del año y validación con estaciones (IDEAM o NOAA ISD), con mapas y gráficas."""
 import json
 from pathlib import Path
 import pandas as pd
@@ -52,7 +52,14 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
     for s in doc.sections: s.left_margin = s.right_margin = Cm(2.5)
     cnt = {"Figura": 0, "Tabla": 0}
     map_dir = Path(map_dir) if map_dir else None
-    fuente_ideam = f"{CONS}, con datos horarios del IDEAM."
+    from .region import nombre_pais, nombre_crs
+    from .wrf import proyeccion
+    est_ = estaciones or []
+    from .validacion import fuente_txt
+    ftxt = fuente_txt(est_) if est_ else ("del IDEAM" if p.pais == "COL" else "de NOAA ISD")
+    fuente_ideam = f"{CONS}, con datos horarios {ftxt}."
+    lat_txt = f"{_n(abs(p.lat), 4)}° {'N' if p.lat >= 0 else 'S'}; {_n(abs(p.lon), 4)}° {'W' if p.lon < 0 else 'E'}"
+    lat3 = f"{_n(abs(p.lat), 3)}° {'N' if p.lat >= 0 else 'S'}; {_n(abs(p.lon), 3)}° {'W' if p.lon < 0 else 'E'}"
 
     def h(t, n=1):
         par = doc.add_heading(t, n)
@@ -93,6 +100,15 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
 
     R = json.load(open(f"{fig_dir}/resumen_meteorologia.json"))
     secos = sup.get("meses_secos", [12, 1, 2, 3]); lluv = [k for k in range(1, 13) if k not in secos]
+    if abs(p.lat) > 23.5:
+        temporadas = (f"vegetación activa ({_rango(lluv)}) y vegetación latente en el invierno ({_rango(secos)}), "
+                      "con los valores de AERSURFACE de pleno verano y de invierno sin nieve, respectivamente")
+    elif secos:
+        temporadas = (f"lluviosa ({_rango(lluv)}), con vegetación en pleno desarrollo, y seca ({_rango(secos)}, meses con menos de 60 mm "
+                      "de lluvia según el WRF), con vegetación latente")
+    else:
+        temporadas = "una sola temporada con vegetación en pleno desarrollo, porque ningún mes tiene menos de 60 mm de lluvia según el WRF"
+        lluv = list(range(1, 13))
 
     t = doc.add_paragraph(); t.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = t.add_run("INFORME METEOROLÓGICO PARA EL MODELO DE DISPERSIÓN AERMOD"); r.bold = True; r.font.size = Pt(15); r.font.color.rgb = AZUL
@@ -104,8 +120,9 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
     p_(f"El presente informe documenta la generación de la meteorología horaria del año {p.anio} para el modelo de dispersión AERMOD en "
        f"el proyecto {p.nombre}, a partir del modelo de mesoescala WRF, del procesador MMIF y del preprocesador meteorológico AERMET.")
     tabla("Datos del proyecto", ["PARÁMETRO", "VALOR"], [
-        ["Proyecto", p.nombre], ["Coordenadas (MAGNA-SIRGAS)", f"{_n(p.lat, 4)}° N; {_n(abs(p.lon), 4)}° W"], ["Año modelado", p.anio],
-        ["Zona horaria", "UTC-5 (hora legal de Colombia)"],
+        ["Proyecto", p.nombre], ["País", nombre_pais(p.pais) or "—"], ["Coordenadas geográficas (WGS 84)", lat_txt],
+        ["Coordenadas planas", nombre_crs(p.epsg)], ["Año modelado", p.anio],
+        ["Zona horaria", f"{p.utc_txt}, hora estándar local sin horario de verano ({p.tz})"],
         ["Horas del archivo de superficie", f"{_n(aer['horas'], 0)} ({_n(aer['pct_validas'], 1)} % con viento válido)"]], [6, 9.6])
 
     # ------------------------------------------------------------------ 2
@@ -118,9 +135,9 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
         ["Condiciones iniciales y de frontera", "Reanálisis ERA5 (ECMWF), niveles de presión y superficie, cada 3 horas"],
         ["Periodo", f"1 de enero a 31 de diciembre de {p.anio}, en 12 corridas mensuales con 24 horas de ajuste que se descartan" if p.anio_completo
                     else f"{', '.join(MESES[m - 1] for m in sorted(p.meses))} de {p.anio} (prueba de configuración), con 24 horas de ajuste que se descartan"],
-        ["Dominios", f"Dos dominios anidados centrados en el proyecto ({_n(p.lat, 3)}° N; {_n(abs(p.lon), 3)}° W): d01 de 18 km "
+        ["Dominios", f"Dos dominios anidados centrados en el proyecto ({lat3}): d01 de 18 km "
                      "(91 × 91 puntos) y d02 de 6 km (55 × 55 puntos), relación de anidamiento 3"],
-        ["Proyección", "Mercator"], ["Niveles verticales", "45 niveles"],
+        ["Proyección", "Mercator" if proyeccion(p.lat) == "mercator" else "Lambert conforme"], ["Niveles verticales", "45 niveles"],
         ["Uso del suelo", "CGLC-MODIS-LCZ (61 categorías)"], ["Microfísica", "Thompson (opción 8)"],
         ["Radiación de onda larga y corta", "RRTMG (opción 4)"], ["Capa superficial", "MM5 revisada (opción 1)"],
         ["Modelo de suelo", "Noah (opción 2)"], ["Capa límite planetaria", "MYNN 2.5 (opción 5)" if p.pbl == "mynn" else "Yonsei University, YSU (opción 1)"],
@@ -133,7 +150,7 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
     # ------------------------------------------------------------------ 3
     h("3. Procesamiento con MMIF y AERMET")
     p_(f"Las salidas horarias del dominio d02 se procesaron con MMIF (Mesoscale Model Interface) versión 4.1.1 en la celda del proyecto "
-       f"({_n(p.lat, 4)}° N; {_n(abs(p.lon), 4)}° W), con zona horaria UTC-5, para generar los archivos de entrada de AERMET 24142 en la vía "
+       f"({lat_txt}), en hora estándar local {p.utc_txt}, para generar los archivos de entrada de AERMET 24142 en la vía "
        f"de datos pronosticados (datos de superficie y perfiles verticales). La altura de mezcla se calculó con AERMET. El archivo de "
        f"superficie resultante tiene {_n(aer['horas'], 0)} horas, de las cuales {_n(aer['horas_sin_viento'], 0)} están sin dato de viento "
        f"({_n(aer['pct_validas'], 1)} % de horas válidas).")
@@ -141,7 +158,7 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
     # ------------------------------------------------------------------ 4
     h("4. Parámetros de superficie")
     if "CORINE" in sup["fuente"]:
-        txt = (f"a partir del mapa de coberturas de la tierra del proyecto (metodología CORINE Land Cover adaptada para Colombia), "
+        txt = (f"a partir del mapa de coberturas de la tierra del proyecto (metodología CORINE Land Cover), "
                f"homologado a las categorías de uso del suelo de AERSURFACE y completado con el uso del suelo del modelo WRF donde la capa no "
                f"cubre (la capa cubre el {_n(100 * sup['cobertura_1km'], 0)} % del radio de 1 km y el {_n(100 * sup['cobertura_10km'], 0)} % "
                f"del área de 10 × 10 km)")
@@ -149,8 +166,7 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
         txt = "a partir del uso del suelo CGLC-MODIS-LCZ del modelo WRF, homologado a las categorías de uso del suelo de AERSURFACE"
     p_(f"La rugosidad superficial, el albedo y la relación de Bowen se calcularon con el método de AERSURFACE de la US EPA {txt}: rugosidad "
        f"por sectores de 30° en un radio de 1 km con ponderación por el inverso de la distancia; albedo y relación de Bowen en un dominio de "
-       f"10 km × 10 km. Se definieron dos temporadas: lluviosa ({_rango(lluv)}), con vegetación en pleno desarrollo, y seca ({_rango(secos)}), "
-       f"con vegetación latente. Los valores se presentan en la {sig('Tabla')}.")
+       f"10 km × 10 km. Se definieron dos temporadas: {temporadas}. Los valores se presentan en la {sig('Tabla')}.")
     zl, zs = sup["z0"]["lluviosa"], sup["z0"]["seca"]
     tabla("Parámetros de superficie por sector y temporada",
           ["SECTOR", "ALBEDO SECA", "BOWEN SECA", "RUGOSIDAD SECA (m)", "ALBEDO LLUVIOSA", "BOWEN LLUVIOSA", "RUGOSIDAD LLUVIOSA (m)"],
@@ -190,18 +206,18 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
     h("6. Validación de la meteorología")
     if val is not None and len(val):
         n_est = len(set(val.nombre))
-        p_(f"La meteorología simulada se comparó con las series horarias de {p.anio} de {n_est} estaciones automáticas del IDEAM ubicadas a "
+        p_(f"La meteorología simulada se comparó con las series horarias de {p.anio} de {n_est} estaciones {ftxt} ubicadas a "
            f"menos de {_n(p.radio_km, 0)} km del proyecto, con los estadísticos sesgo, error absoluto medio, raíz del error cuadrático medio "
            f"(RMSE) e índice de concordancia (IOA), y con los criterios de desempeño de modelos meteorológicos para terreno simple y para "
            f"terreno complejo o costero.")
-        m("mapa_estaciones.png", "Estaciones del IDEAM empleadas en la validación")
+        m("mapa_estaciones.png", f"Estaciones {ftxt} empleadas en la validación")
         p_(f"Los resultados se presentan en la {sig('Tabla')}.")
         fil = []
         for v in val.itertuples():
             if str(v.variable).startswith("Humedad"): continue
             fil.append([v.nombre, v.variable, v.n, _n(v.sesgo, 2) if not pd.isna(v.sesgo) else "", _n(v.error_abs, 2),
                         "" if pd.isna(v.ioa) else _n(v.ioa, 2), v.terreno_simple, v.terreno_complejo])
-        tabla(f"Desempeño del modelo WRF frente a las estaciones del IDEAM ({p.anio})",
+        tabla(f"Desempeño del modelo WRF frente a las estaciones {ftxt} ({p.anio})",
               ["ESTACIÓN", "VARIABLE", "N", "SESGO", "ERROR ABS.", "IOA", "TERRENO SIMPLE", "TERRENO COMPLEJO"],
               fil, [3.0, 3.2, 1.1, 1.3, 1.4, 1.1, 1.7, 1.7], f=fuente_ideam, size=7)
         vv = val[val.variable.str.startswith("Velocidad")]
@@ -217,9 +233,9 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
         e1 = R.get("estacion_figuras", "la estación más cercana")
         g("validacion_ciclo_diurno.png", f"Ciclo diurno simulado y observado en {e1}", 16, fuente_ideam)
         g("validacion_rosas.png", f"Rosas de vientos observada y simulada en {e1} y rosa del proyecto", 16, fuente_ideam)
-        g("validacion_sesgo_mensual.png", "Sesgo mensual de la velocidad del viento y de la temperatura (WRF – IDEAM)", 16, fuente_ideam)
+        g("validacion_sesgo_mensual.png", "Sesgo mensual de la velocidad del viento y de la temperatura (WRF – observado)", 16, fuente_ideam)
     else:
-        p_("No se realizó la validación o no se encontraron estaciones del IDEAM con datos horarios suficientes en el radio definido.")
+        p_("No se realizó la validación o no se encontraron estaciones con datos horarios suficientes en el radio definido.")
 
     # ------------------------------------------------------------------ 7
     h("7. Archivos entregados")

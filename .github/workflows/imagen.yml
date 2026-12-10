@@ -12,6 +12,16 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt pytest
       - run: pytest -q tests
+      - name: Prueba con red de NOAA ISD (Lima, aeropuerto Jorge Chávez)
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          from meteo import isd, validacion as V
+          est = isd.estaciones(-12.05, -77.04, 2024, 30, V._get, cache="/tmp/isd")
+          print([(e["codigo"], e["nombre"], e["dist_km"]) for e in est])
+          h = isd.serie(est[0], 2024, -5, V._get, "/tmp/isd")
+          print(h.describe().round(2)); assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
+          PY
   imagen:
     runs-on: ubuntu-24.04
     timeout-minutes: 300

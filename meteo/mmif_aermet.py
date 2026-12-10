@@ -1,7 +1,7 @@
 """MMIF 4.1.1 en la celda del proyecto y AERMET 24142 (ruta de datos pronosticados) con la superficie calculada."""
 import re, shutil, subprocess
 from pathlib import Path
-from .config import MMIF_EXE, AERMET_EXE, ZONA_HORARIA
+from .config import MMIF_EXE, AERMET_EXE
 
 
 def _correr(cmd, cwd, propio, log):
@@ -15,11 +15,12 @@ def correr(p, wrfout, sup_dir, log, nombre="PROY", inicio=None, final=None):
     d = p.carpeta / "mmif"; d.mkdir(parents=True, exist_ok=True)
     for f in d.glob(f"{nombre}*"): f.unlink()
     ini = inicio or f"{p.anio} 01 01 01"; fin = final or f"{p.anio + 1} 01 01 00"
-    lineas = [f"; MMIF 4.1.1 - {p.nombre} - WRF d02 (6 km), ERA5, {p.anio}. Hora local UTC{ZONA_HORARIA}",
-              f"start    {ini}", f"stop     {fin}", f"TimeZone {ZONA_HORARIA}",
+    tz = int(p.utc) if float(p.utc).is_integer() else p.utc      # hora estándar local (LST), sin horario de verano
+    lineas = [f"; MMIF 4.1.1 - {p.nombre} - WRF d02 (6 km), ERA5, {p.anio}. Hora estándar local {p.utc_txt}",
+              f"start    {ini}", f"stop     {fin}", f"TimeZone {tz}",
               "layers   top 20 40 80 160 320 640 1200 2000 3000 4000",
               "aer_mixht      AERMET", "aer_min_mixht  1.0", "aer_min_obuk   1.0", "aer_min_speed  0.0", "aer_use_NEW    T",
-              "FSL_INTERVAL   12", f"POINT  LATLON  {p.lat:.4f} {p.lon:.4f} {ZONA_HORARIA}", "AER_layers 1 4",
+              "FSL_INTERVAL   12", f"POINT  LATLON  {p.lat:.4f} {p.lon:.4f} {tz}", "AER_layers 1 4",
               f"Output aermet BAT      {nombre}_aermet.bat", f"Output aermet useful   {nombre}_aermet.useful.txt",
               f"Output aermet onsite   {nombre}.dat", f"Output aermet upperair {nombre}.fsl",
               f"Output aermet aersfc   {nombre}_mmif.aersfc.dat", f"Output aermod useful   {nombre}_aermod.useful.txt",

@@ -1,10 +1,10 @@
 # meteo-aermod
 
-**Meteorología para AERMOD en Colombia, sin línea de comandos.**
+**Meteorología para AERMOD en Latinoamérica y el Caribe, sin línea de comandos.**
 Herramienta interna de SERUANS ENVIRONMENT S.A.S. Repositorio privado.
 
 Se abre en el navegador, se escriben el nombre y las coordenadas del proyecto, se le da **Correr** y entrega el año
-meteorológico listo para AERMOD (`.SFC` y `.PFL`), con gráficas, validación con el IDEAM e informe en Word.
+meteorológico listo para AERMOD (`.SFC` y `.PFL`), con gráficas, validación con estaciones (IDEAM en Colombia, NOAA ISD en los demás países) e informe en Word.
 
 ```
 ERA5 ─► WRF 4.6.1 (18 km / 6 km) ─► MMIF 4.1.1 ─► AERMET 24142 ─► .SFC + .PFL para AERMOD
@@ -36,9 +36,9 @@ Las siguientes veces, `INICIAR.bat` abre la app en segundos. `DETENER.bat` la ap
 
 1. **Nuevo proyecto**
    - Nombre del proyecto.
-   - Coordenadas planas MAGNA-SIRGAS Origen Nacional (CTM12) o geográficas. La app verifica que el punto esté en Colombia.
+   - Coordenadas geográficas, planas CTM12 (Colombia) o UTM. La app detecta el país, la zona horaria (hora estándar local) y el sistema de coordenadas planas.
    - Año a modelar y núcleos del equipo.
-   - Validación con el IDEAM (sí/no) y radio de búsqueda de estaciones.
+   - Validación con estaciones (sí/no) y radio de búsqueda: IDEAM en Colombia, NOAA ISD en los demás países y como respaldo.
    - Opcional: capa de coberturas CORINE del proyecto (`.zip` con shapefile o `.gpkg`) y el campo con el código N3.
 2. **Correr**. El proyecto entra en cola y corre en segundo plano.
 3. **Proyectos** muestra el avance por etapa. Se puede cerrar el navegador o apagar el equipo: al iniciar de nuevo, sigue donde iba.
@@ -54,8 +54,8 @@ Un archivo `NOMBRE_AÑO_meteorologia_AERMOD.zip` organizado como el anexo del mo
 | `2. Meteorologia AERMOD` | `XXXX_aermet.SFC` y `.PFL` (SURFFILE / PROFFILE de AERMOD), `AERSFC.DAT`, `caracteristicas_superficie.csv`, `resumen_superficie.json`, `serie_horaria_WRF_AAAA.csv`, `mmif.log`, `aermet.log` y reportes de AERMET (`.ER1`) |
 | `3. Configuracion de los modelos` | `namelist.wps`, `namelist.input`, `mmif.inp` y archivo de control de AERMET (`.IN1`) |
 | `4. Graficas` | Precipitación, temperatura, rosa anual, rosas mensuales, rosas por periodo del día, velocidad del viento, radiación, capa de mezcla y estabilidad |
-| `5. Validacion meteorologia` | `Validacion_WRF_IDEAM_AAAA.xlsx` (sesgo, error, RMSE, IOA, criterios de terreno simple y complejo), `pares_*.csv` observado-simulado, `estaciones_ideam.json`, ciclo diurno, rosas observada y simulada y sesgo mensual |
-| `6. Mapas` | En formato de plancha: punto de extracción WRF, dominios WRF, coberturas usadas en la superficie (radio de 1 km, 12 sectores y área de 10 × 10 km) y estaciones del IDEAM |
+| `5. Validacion meteorologia` | `Validacion_WRF_<IDEAM|ISD>_AAAA.xlsx` (sesgo, error, RMSE, IOA, criterios de terreno simple y complejo), `pares_*.csv` observado-simulado, `estaciones_validacion.json`, ciclo diurno, rosas observada y simulada y sesgo mensual |
+| `6. Mapas` | En formato de plancha: punto de extracción WRF, dominios WRF, coberturas usadas en la superficie (radio de 1 km, 12 sectores y área de 10 × 10 km) y estaciones de validación |
 | `LEEME.txt` | Descripción de cada archivo |
 
 Los `wrfout` (varios GB) no van en el ZIP; quedan en `proyectos/` por si hay que extraer otro punto.
@@ -65,11 +65,14 @@ Los `wrfout` (varios GB) no van en el ZIP; quedan en `proyectos/` por si hay que
 - **WRF 4.6.1**: d01 18 km (91 × 91) y d02 6 km (55 × 55) centrados en el proyecto; 45 niveles; Thompson, RRTMG, YSU,
   MM5 revisada, Noah, Grell-Freitas; uso del suelo CGLC-MODIS-LCZ; nudging a ERA5 solo en d01 fuera de la capa límite.
   El año se corre en 12 periodos mensuales con 24 h de arranque.
-- **MMIF 4.1.1** en la celda del proyecto, hora local UTC-5, altura de mezcla calculada por AERMET.
+- **MMIF 4.1.1** en la celda del proyecto, en hora estándar local del punto (UTC-5 en Colombia y Perú, UTC-3 en Brasil y Argentina, etc.), altura de mezcla calculada por AERMET.
 - **Superficie**: método AERSURFACE (EPA v24142). Rugosidad en 12 sectores de 30° en 1 km; albedo y Bowen en 10 × 10 km.
   Temporada seca diciembre-marzo (vegetación latente) y lluviosa el resto del año.
   Equivalencias CORINE Colombia → clases de AERSURFACE en `meteo/superficie.py`.
-- **Validación**: estaciones automáticas del IDEAM de datos.gov.co (temperatura, humedad, velocidad y dirección del viento).
+- **Validación**: en Colombia, estaciones automáticas del IDEAM de datos.gov.co (descarga mes a mes); en los demás países, NOAA ISD (aeropuertos y sinópticas, `meteo/isd.py`). Temperatura, humedad, velocidad y dirección del viento.
+- **Temporadas de superficie**: en el trópico, vegetación latente en los meses con menos de 60 mm de lluvia según el WRF; fuera del trópico, en los tres meses de invierno.
+- **Proyección de WRF**: Mercator si |latitud| ≤ 20°, Lambert conforme fuera de esa franja.
+- **Límites de países y estados**: Natural Earth (dominio público).
 
 ## Estructura
 

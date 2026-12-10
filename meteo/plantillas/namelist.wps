@@ -24,11 +24,13 @@
  geog_data_res     = 'cglc_modis_lcz+default','cglc_modis_lcz+default',
  dx = 18000,
  dy = 18000,
- map_proj  = 'mercator',
+ ! Mercator en el trópico (|lat| <= 20°); Lambert conforme fuera de él
+ map_proj  = '__PROY__',
  ! --- Centro: coordenadas del proyecto ---
  ref_lat   =  __LAT__,
  ref_lon   =  __LON__,
  truelat1  =  __LAT__,
+ truelat2  =  __LAT__,
  stand_lon =  __LON__,
  geog_data_path = '__GEOG__'
 /

@@ -111,14 +111,15 @@ def todas(sfc, W, d, val_dir=None):
     R.update(frac_estable=float((S.L > 0).mean() * 100))
     # validación: ciclo diurno y rosas de la estación más cercana con temperatura y viento
     if val_dir:
-        est = json.load(open(f"{val_dir}/estaciones_ideam.json")) if glob.glob(f"{val_dir}/estaciones_ideam.json") else []
+        from .validacion import leer_estaciones, fuente_txt
+        est = leer_estaciones(val_dir); etq = "Observado " + fuente_txt(est).split(" ", 1)[1] if est else "Observado"
         for e in est:
             fT, fV = f"{val_dir}/pares_{e['codigo']}_T.csv", f"{val_dir}/pares_{e['codigo']}_VV.csv"
             if glob.glob(fT) and glob.glob(fV):
                 fig, axs = plt.subplots(1, 2, figsize=(12, 4.2))
                 for ax, (f, lab) in zip(axs, [(fT, "Temperatura (°C)"), (fV, "Velocidad del viento (m/s)")]):
                     j = pd.read_csv(f, index_col=0, parse_dates=True); gg = j.groupby(j.index.hour).mean()
-                    ax.plot(gg.index, gg.o, "k-o", ms=3, label="Observado IDEAM"); ax.plot(gg.index, gg.m, "-s", color="#2171b5", ms=3, label="WRF")
+                    ax.plot(gg.index, gg.o, "k-o", ms=3, label=etq); ax.plot(gg.index, gg.m, "-s", color="#2171b5", ms=3, label="WRF")
                     ax.set_xlabel("Hora local"); ax.set_ylabel(lab); ax.set_xticks(range(0, 24, 3)); ax.legend()
                 fig.suptitle(f"{e['nombre']} – ciclo diurno medio {anio}"); plt.tight_layout(); _g(fig, d, "validacion_ciclo_diurno.png")
                 fD = f"{val_dir}/pares_{e['codigo']}_DV.csv"
@@ -130,7 +131,7 @@ def todas(sfc, W, d, val_dir=None):
                     ax = fig.add_subplot(133, projection="polar"); rosa(ax, S.ws.values, S.wd.values, "Proyecto – WRF/AERMET", leyenda=True)
                     plt.tight_layout(); _g(fig, d, "validacion_rosas.png")
                 R["estacion_figuras"] = e["nombre"]; break
-        # sesgo mensual (WRF - IDEAM) de velocidad del viento y temperatura en todas las estaciones
+        # sesgo mensual (WRF - observado) de velocidad del viento y temperatura en todas las estaciones
         if est:
             fig, axs = plt.subplots(1, 2, figsize=(13, 4.2)); hay = False
             for ax, v, lab in [(axs[0], "VV", "Sesgo velocidad del viento (m/s)"), (axs[1], "T", "Sesgo temperatura (°C)")]:

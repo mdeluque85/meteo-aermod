@@ -46,7 +46,16 @@ def correr_proyecto(p):
         etapa("wrf", lambda a: wrf.correr_anio(p, log, a))
 
         def sup(a):
-            r = superficie.calcular(p.lat, p.lon, geo(), res, p.cobertura or None, p.campo_cobertura or None, titulo=p.nombre)
+            lat_ = p.meses_latentes
+            if not lat_:
+                ll = None
+                if abs(p.lat) <= 23.5:     # trópico: meses secos según la lluvia del WRF en el proyecto
+                    W0 = validacion.extraer_wrf(wrf.archivos_wrfout(p), {"PROYECTO": (p.lat, p.lon)}, p.utc)
+                    ll = W0.set_index("fecha").lluvia_h.groupby(lambda t: t.month).sum().to_dict()
+                    if len(ll) < 12: ll = None              # prueba de un mes: no alcanza para definir la época seca
+                lat_ = superficie.meses_latentes(p.lat, ll)
+            r = superficie.calcular(p.lat, p.lon, geo(), res, p.cobertura or None, p.campo_cobertura or None, meses_secos=lat_,
+                                    titulo=p.nombre, epsg=p.epsg)
             return f"{r['fuente']}; albedo {r['albedo']['lluviosa']}, Bowen {r['bowen']['lluviosa']} (lluviosa)"
         etapa("superficie", sup)
 
@@ -65,7 +74,7 @@ def correr_proyecto(p):
                 R, est, W = validacion.validar(p, wrf.archivos_wrfout(p), vd, log, a)
                 W.to_csv(res / "serie_horaria_WRF.csv", index=False)
                 return f"{len(est)} estaciones, {len(R)} comparaciones"
-            W = validacion.extraer_wrf(wrf.archivos_wrfout(p), {"PROYECTO": (p.lat, p.lon)})
+            W = validacion.extraer_wrf(wrf.archivos_wrfout(p), {"PROYECTO": (p.lat, p.lon)}, p.utc)
             W.to_csv(res / "serie_horaria_WRF.csv", index=False)
             return "Sin validación (desactivada)"
         etapa("validacion", val)
@@ -79,7 +88,7 @@ def correr_proyecto(p):
             graficas.todas(res / Path(json.load(open(res / "aermet.json"))["sfc"]).name, W, fd, vd if p.validar else None)
             a(0.3, "Gráficas listas; elaborando mapas")
             wps = p.carpeta / "wrf" / "wps"; est = []
-            if (vd / "estaciones_ideam.json").exists(): est = json.load(open(vd / "estaciones_ideam.json"))
+            est = validacion.leer_estaciones(vd)
             tareas = [("mapa_punto_wrf.png", lambda f: mapas.mapa_punto_wrf(p, wps / "geo_em.d02.nc", f)),
                       ("mapa_dominios_wrf.png", lambda f: mapas.mapa_dominios(p, wps / "geo_em.d01.nc", wps / "geo_em.d02.nc", f)),
                       ("mapa_coberturas.png", lambda f: mapas.mapa_coberturas(p, wps / "geo_em.d02.nc", f))]
@@ -91,8 +100,8 @@ def correr_proyecto(p):
                     with open(log, "a") as fh: fh.write(f"Mapa {n}:\n" + traceback.format_exc())
                 a(0.3 + 0.5 * (k + 1) / len(tareas), f"Mapa {n}")
             V = None
-            xl = vd / f"Validacion_WRF_IDEAM_{p.anio}.xlsx"
-            if xl.exists():
+            xl = validacion.archivo_excel(vd)
+            if xl:
                 V = pd.read_excel(xl, "Estadisticos"); V = V if "variable" in V.columns else None
             informe.generar(p, fd, json.load(open(res / "resumen_superficie.json")), json.load(open(res / "aermet.json")), V,
                             res / f"Informe_meteorologico_{p.id}.docx", map_dir=md, estaciones=est)
@@ -123,7 +132,8 @@ def correr_proyecto(p):
                 for f in sorted((res / "graficas").glob("*.png")):
                     poner(f, "5" if f.name.startswith("validacion_") else "4")
                 if vd.exists():
-                    for f in sorted(vd.glob("*")): poner(f, "5")
+                    for f in sorted(vd.glob("*")):
+                        if f.is_file(): poner(f, "5")
                 for f in sorted((res / "mapas").glob("*.png")): poner(f, "6")
                 zf.writestr("LEEME.txt", _leeme(p, C))
             return f"{z.stat().st_size / 1e6:.0f} MB"
@@ -138,19 +148,21 @@ def _corto(p):
 
 
 def _leeme(p, C):
+    from .region import nombre_pais
     return f"""METEOROLOGÍA PARA AERMOD – {p.nombre}
-Año {p.anio} · Coordenadas {p.lat:.4f}° N; {p.lon:.4f}° · Generado con meteo-aermod (SERUANS ENVIRONMENT S.A.S.)
+Año {p.anio} · {nombre_pais(p.pais)} · Coordenadas {p.lat:.4f}°; {p.lon:.4f}° · Hora estándar local {p.utc_txt}
+Generado con meteo-aermod (SERUANS ENVIRONMENT S.A.S.)
 
 {C['1']}
   Informe meteorológico en Word: configuración de WRF, MMIF y AERMET, parámetros de superficie,
-  caracterización meteorológica del año y validación con el IDEAM.
+  caracterización meteorológica del año y validación con estaciones (IDEAM en Colombia, NOAA ISD en los demás países).
 
 {C['2']}
   *_aermet.SFC / *_aermet.PFL    archivos de superficie y de perfil para AERMOD (SURFFILE / PROFFILE)
   AERSFC.DAT                     albedo, Bowen y rugosidad por mes y sector (formato AERMET)
   caracteristicas_superficie.csv los mismos valores en tabla (mes, sector, temporada)
   resumen_superficie.json        fuente de coberturas y porcentaje cubierto
-  serie_horaria_WRF_{p.anio}.csv     series horarias del WRF en el proyecto y en las estaciones (hora local UTC-5)
+  serie_horaria_WRF_{p.anio}.csv     series horarias del WRF en el proyecto y en las estaciones (hora estándar local {p.utc_txt})
   mmif.log / aermet.log          registros de ejecución de MMIF y AERMET, con los reportes de AERMET
 
 {C['3']}
@@ -162,12 +174,12 @@ Año {p.anio} · Coordenadas {p.lat:.4f}° N; {p.lon:.4f}° · Generado con mete
   radiación solar, altura de la capa de mezcla y estabilidad atmosférica.
 
 {C['5']}
-  Validacion_WRF_IDEAM_{p.anio}.xlsx   estadísticos (sesgo, error, RMSE, IOA) y criterios de terreno simple y complejo
+  Validacion_WRF_*_{p.anio}.xlsx       estadísticos (sesgo, error, RMSE, IOA) y criterios de terreno simple y complejo
   pares_*.csv                      parejas hora a hora observado (o) y simulado (m) por estación y variable
-  estaciones_ideam.json            estaciones usadas
+  estaciones_validacion.json       estaciones usadas (y su fuente)
   validacion_*.png                 ciclo diurno, rosas observada y simulada, sesgo mensual
 
 {C['6']}
   Mapas en formato de plancha: punto de extracción WRF, dominios WRF, coberturas para la superficie
-  y estaciones del IDEAM.
+  y estaciones de validación.
 """

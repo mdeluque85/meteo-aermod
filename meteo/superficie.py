@@ -6,8 +6,11 @@
 Método:
  - z0: media geométrica ponderada por el inverso de la distancia, celdas de 30 m, radio 1 km, 12 sectores de 30°.
  - Bowen: media geométrica ponderada por área en 10 x 10 km. Albedo: media aritmética ponderada por área.
- - Temporadas de Colombia: seca = meses con menos lluvia del año (por defecto dic-mar en el Caribe y la Orinoquía;
-   el usuario puede ajustarlas). Seca = columna 1 de AERSURFACE (vegetación latente); lluviosa = columna 4.
+ - Dos temporadas: vegetación latente (columna 1 de AERSURFACE, otoño tardío/invierno sin nieve) y vegetación activa
+   (columna 4, pleno verano). Meses latentes (meses_latentes): en el trópico, los meses secos (< 60 mm según el WRF);
+   fuera del trópico, los tres meses de invierno. El usuario puede fijarlos. En los archivos se conservan los nombres
+   históricos: "seca" = latente y "lluviosa" = activa.
+ - Coordenadas planas del proyecto: CTM12 en Colombia, UTM WGS84 en los demás países (parámetro epsg).
 """
 import json, numpy as np, pandas as pd, geopandas as gpd, netCDF4 as nc
 from shapely.geometry import box
@@ -15,7 +18,7 @@ from rasterio import features
 from rasterio.transform import from_origin
 from pyproj import Transformer
 
-CRS = 9377
+CRS = 9377   # por defecto; calcular() recibe el EPSG del proyecto
 # --- Valores de AERSURFACE por clase NLCD92 (EPA-454/B-24-003, nov. 2024, Tablas 6-1, 6-2 y 6-3) ---
 #  No aeropuerto, regiones no áridas, Bowen con humedad promedio.
 #  Columnas de la guía: 1 otoño tardío/invierno sin nieve, 4 pleno verano, 5 otoño sin cosechar.
@@ -75,8 +78,8 @@ def props(mix, e):
 
 
 
-def _mezclas(g, campo):
-    g = g.to_crs(CRS).copy()
+def _mezclas(g, campo, crs=CRS):
+    g = g.to_crs(crs).copy()
     g["cod"] = g[campo].astype(str).str.replace(".0", "", regex=False).str.strip()
     g["mix"] = [CORINE.get(c, CORINE.get(c[:3])) for c in g["cod"]]
     falt = sorted(set(g.loc[g["mix"].isna(), "cod"]))
@@ -84,9 +87,9 @@ def _mezclas(g, campo):
     return g, falt
 
 
-def _cglc_mezcla(geo_em, X0, Y0, media=5000):
+def _cglc_mezcla(geo_em, X0, Y0, media=5000, crs=CRS):
     d = nc.Dataset(geo_em); lat = d["XLAT_M"][0]; lon = d["XLONG_M"][0]; luf = d["LANDUSEF"][0]
-    t = Transformer.from_crs(4326, CRS, always_xy=True); x, y = t.transform(np.asarray(lon), np.asarray(lat))
+    t = Transformer.from_crs(4326, crs, always_xy=True); x, y = t.transform(np.asarray(lon), np.asarray(lat))
     dx = float(d.DX) / 2; d.close()
     f = np.zeros(luf.shape[0]); W = 0
     for j in range(x.shape[0]):
@@ -103,12 +106,21 @@ def _cglc_mezcla(geo_em, X0, Y0, media=5000):
     return {c: v / s for c, v in mix.items()}, f
 
 
-def calcular(lat, lon, geo_em, salida, cobertura=None, campo=None, meses_secos=(12, 1, 2, 3), titulo=""):
-    X0, Y0 = Transformer.from_crs(4326, CRS, always_xy=True).transform(lon, lat)
-    mix_cglc, f_cglc = _cglc_mezcla(geo_em, X0, Y0)
+def meses_latentes(lat, lluvia_mensual=None, umbral_mm=60):
+    """Meses de vegetación latente: secos (< 60 mm) en el trópico; invierno fuera de él."""
+    if abs(lat) > 23.5:
+        return [6, 7, 8] if lat < 0 else [12, 1, 2]
+    if lluvia_mensual is None:
+        return [12, 1, 2, 3]
+    return [m for m in range(1, 13) if lluvia_mensual.get(m, 999) < umbral_mm]
+
+
+def calcular(lat, lon, geo_em, salida, cobertura=None, campo=None, meses_secos=(12, 1, 2, 3), titulo="", epsg=CRS):
+    X0, Y0 = Transformer.from_crs(4326, epsg, always_xy=True).transform(lon, lat)
+    mix_cglc, f_cglc = _cglc_mezcla(geo_em, X0, Y0, crs=epsg)
     falt = []; cob1 = 0.0; cob10 = 0.0
     if cobertura:
-        g, falt = _mezclas(gpd.read_file(cobertura), campo)
+        g, falt = _mezclas(gpd.read_file(cobertura), campo, epsg)
         g = g.clip(box(X0 - 5000, Y0 - 5000, X0 + 5000, Y0 + 5000))
     else:
         g = None

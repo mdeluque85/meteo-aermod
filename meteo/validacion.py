@@ -1,5 +1,7 @@
-"""Validación del WRF con estaciones automáticas del IDEAM (datos.gov.co) cercanas al proyecto.
+"""Validación del WRF con estaciones meteorológicas cercanas al proyecto.
 
+Fuentes: en Colombia, estaciones automáticas del IDEAM (datos.gov.co); en los demás países, o si el IDEAM no
+responde, estaciones de NOAA ISD (aeropuertos y sinópticas, módulo isd).
 1. Busca las estaciones con datos del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
 2. Descarga las series mes a mes y las lleva a valores horarios.
 3. Extrae el WRF (d02) en la celda de cada estación y del proyecto.
@@ -7,7 +9,9 @@
    para terreno simple y para terreno complejo o costero.
 """
 import glob, json, math, time, urllib.parse, urllib.request
+from pathlib import Path
 import numpy as np, pandas as pd, netCDF4 as nc
+from . import isd
 
 DOM = "https://www.datos.gov.co"
 DATASETS = {"temperatura": "sbwg-7ju4", "humedad": "uext-mhny", "vel_viento": "sgfv-3yp8", "dir_viento": "kiw7-v9ta"}
@@ -102,14 +106,14 @@ def serie_horaria(p, est, var, log=None):
     return h.reindex(pd.date_range(f"{p.anio}-01-01", f"{p.anio}-12-31 23:00", freq="1h"))
 
 
-def extraer_wrf(wrfout, puntos):
-    """Series horarias del WRF en las celdas más cercanas (hora local UTC-5)."""
+def extraer_wrf(wrfout, puntos, utc=-5):
+    """Series horarias del WRF en las celdas más cercanas, en hora estándar local (utc = desfase en horas)."""
     d = nc.Dataset(wrfout[0]); lat, lon = d["XLAT"][0], d["XLONG"][0]; d.close()
     celdas = {k: np.unravel_index(np.argmin((lat - la) ** 2 + (lon - lo) ** 2), lat.shape) for k, (la, lo) in puntos.items()}
     filas = []
     for f in wrfout:
         d = nc.Dataset(f)
-        tiempos = pd.to_datetime(["".join(t.astype(str)).replace("_", " ") for t in d["Times"][:]]) - pd.Timedelta(hours=5)
+        tiempos = pd.to_datetime(["".join(t.astype(str)).replace("_", " ") for t in d["Times"][:]]) + pd.Timedelta(hours=utc)
         v = {n: d[n][:] for n in ["T2", "Q2", "PSFC", "U10", "V10", "PBLH", "RAINC", "RAINNC", "SWDOWN"]}; d.close()
         for k, (j, i) in celdas.items():
             T = v["T2"][:, j, i]; q = v["Q2"][:, j, i]; pr = v["PSFC"][:, j, i]; u = v["U10"][:, j, i]; vv = v["V10"][:, j, i]
@@ -135,22 +139,57 @@ def _cumple(v, st, c):
     return "Cumple" if ok else "No cumple"
 
 
+def _escribir(log, txt):
+    with open(log, "a") as fh: fh.write(txt + "\n")
+
+
+def buscar_estaciones(p, salida, log):
+    """IDEAM en Colombia; NOAA ISD en los demás países o si el IDEAM no devuelve estaciones."""
+    if p.pais == "COL":
+        try:
+            est = estaciones(p, log)
+        except Exception as ex:
+            est = []; _escribir(log, f"IDEAM: {ex}")
+        for e in est: e["fuente"] = "IDEAM"
+        if est: return est
+        _escribir(log, "Sin estaciones del IDEAM: se usan las de NOAA ISD")
+    try:
+        return isd.estaciones(p.lat, p.lon, p.anio, p.radio_km, _get, cache=Path(salida) / "isd", maximo=MAX_ESTACIONES)
+    except Exception as ex:
+        _escribir(log, f"NOAA ISD: {ex}"); return []
+
+
+def fuente_txt(est):
+    """'del IDEAM', 'de NOAA ISD' o 'del IDEAM y de NOAA ISD'."""
+    f = sorted({e.get("fuente", "IDEAM") for e in est})
+    art = {"IDEAM": "del IDEAM", "NOAA ISD": "de NOAA ISD"}
+    return " y ".join(art.get(x, f"de {x}") for x in f) or "del IDEAM"
+
+
 def validar(p, wrfout, salida, log, avance=lambda *a: None):
-    est = estaciones(p, log)
+    est = buscar_estaciones(p, salida, log)
     puntos = {"PROYECTO": (p.lat, p.lon)} | {e["codigo"]: (e["lat"], e["lon"]) for e in est}
-    avance(0.2, f"{len(est)} estaciones del IDEAM en {p.radio_km:.0f} km")
-    W = extraer_wrf(wrfout, puntos); W.to_csv(f"{salida}/serie_horaria_WRF.csv", index=False)
+    avance(0.2, f"{len(est)} estaciones {fuente_txt(est)} en {p.radio_km:.0f} km")
+    W = extraer_wrf(wrfout, puntos, p.utc); W.to_csv(f"{salida}/serie_horaria_WRF.csv", index=False)
     avance(0.5, "Series del WRF extraídas")
     mapa = {"temperatura": ("T", "T2"), "humedad": ("HR", "RH2"), "vel_viento": ("VV", "WS10"), "dir_viento": ("DV", "WD10")}
+    COL_ISD = {"temperatura": "T", "humedad": "HR", "vel_viento": "VV", "dir_viento": "DV"}
     obs, filas = {}, []
     for k, e in enumerate(est):
-        for var in e["variables"]:
+        if e.get("fuente") == "NOAA ISD":
             try:
-                s = serie_horaria(p, e, var, log)
+                H = isd.serie(e, p.anio, p.utc, _get, Path(salida) / "isd")
+                for var, c in COL_ISD.items():
+                    if H[c].notna().sum(): obs[(e["codigo"], var)] = H[c]
             except Exception as ex:
-                with open(log, "a") as fh: fh.write(f"IDEAM {e['codigo']} {var}: {ex}\n")
-                continue
-            if s is not None: obs[(e["codigo"], var)] = s
+                _escribir(log, f"NOAA ISD {e['codigo']}: {ex}")
+        else:
+            for var in e["variables"]:
+                try:
+                    s = serie_horaria(p, e, var, log)
+                except Exception as ex:
+                    _escribir(log, f"IDEAM {e['codigo']} {var}: {ex}"); continue
+                if s is not None: obs[(e["codigo"], var)] = s
         avance(0.5 + 0.4 * (k + 1) / max(len(est), 1), f"Estación {e['nombre']}")
     for e in est:
         w = W[W.punto == e["codigo"]].set_index("fecha")
@@ -180,10 +219,33 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
                          ["Velocidad del viento", "|sesgo| ≤ 0,5 m/s; RMSE ≤ 2 m/s; IOA ≥ 0,6", "|sesgo| ≤ 1,5 m/s; RMSE ≤ 2,5 m/s"],
                          ["Dirección del viento", "|sesgo| ≤ 10°; error abs ≤ 30°", "|sesgo| ≤ 10°; error abs ≤ 55°"]],
                         columns=["Variable", "Terreno simple", "Terreno complejo o costero"])
-    with pd.ExcelWriter(f"{salida}/Validacion_WRF_IDEAM_{p.anio}.xlsx") as xw:
-        (R if len(R) else pd.DataFrame(dict(nota=["Sin estaciones del IDEAM con datos suficientes en el radio"]))).to_excel(xw, "Estadisticos", index=False)
+    for f in glob.glob(f"{salida}/Validacion_WRF_*.xlsx"): Path(f).unlink()
+    with pd.ExcelWriter(f"{salida}/{nombre_excel(p, est)}") as xw:
+        (R if len(R) else pd.DataFrame(dict(nota=["Sin estaciones con datos suficientes en el radio"]))).to_excel(xw, "Estadisticos", index=False)
         crit.to_excel(xw, "Criterios", index=False)
         pd.DataFrame(est).to_excel(xw, "Estaciones", index=False)
-    json.dump(est, open(f"{salida}/estaciones_ideam.json", "w"), indent=1, ensure_ascii=False)
+    json.dump(est, open(f"{salida}/estaciones_validacion.json", "w"), indent=1, ensure_ascii=False)
     avance(1.0, f"{len(R)} comparaciones")
     return R, est, W
+
+
+def nombre_excel(p, est):
+    f = {e.get("fuente", "IDEAM") for e in est}
+    tag = "IDEAM" if f == {"IDEAM"} else "ISD" if f == {"NOAA ISD"} else "estaciones"
+    return f"Validacion_WRF_{tag}_{p.anio}.xlsx"
+
+
+def leer_estaciones(vd):
+    """Estaciones usadas en una validación (acepta el nombre antiguo de proyectos anteriores)."""
+    for n in ("estaciones_validacion.json", "estaciones_ideam.json"):
+        f = Path(vd) / n
+        if f.exists():
+            est = json.load(open(f))
+            for e in est: e.setdefault("fuente", "IDEAM")
+            return est
+    return []
+
+
+def archivo_excel(vd):
+    f = sorted(glob.glob(f"{vd}/Validacion_WRF_*.xlsx"))
+    return Path(f[0]) if f else None
