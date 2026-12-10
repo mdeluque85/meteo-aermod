@@ -10,8 +10,8 @@ encabezado("Meteorología para AERMOD", "Seruans · WRF 4.6.1 → MMIF 4.1.1 →
 st.markdown("""
 Esta herramienta genera el **año meteorológico** que necesita AERMOD para cualquier proyecto en Latinoamérica y el Caribe:
 descarga ERA5, corre WRF a 6 km centrado en el proyecto, calcula los parámetros de superficie con el método de
-AERSURFACE, procesa con MMIF y AERMET y valida el modelo con estaciones cercanas (IDEAM en Colombia, NOAA ISD en los
-demás países). El país, la zona horaria y las coordenadas planas se detectan solos.
+AERSURFACE, procesa con MMIF y AERMET y valida el modelo con estaciones cercanas (IDEAM en Colombia, INMET en Brasil, NOAA ISD en los
+demás países) y, si los tienes, con tus propios datos horarios. El país, la zona horaria y las coordenadas planas se detectan solos.
 
 **Lo que entrega:** los archivos `.SFC` y `.PFL` para AERMOD, las gráficas (rosas, temperatura, lluvia, capa de mezcla,
 estabilidad), la validación y un informe en Word, todo en un solo `.zip`.

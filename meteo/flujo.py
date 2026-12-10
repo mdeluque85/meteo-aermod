@@ -155,7 +155,7 @@ Generado con meteo-aermod (SERUANS ENVIRONMENT S.A.S.)
 
 {C['1']}
   Informe meteorológico en Word: configuración de WRF, MMIF y AERMET, parámetros de superficie,
-  caracterización meteorológica del año y validación con estaciones (IDEAM en Colombia, NOAA ISD en los demás países).
+  caracterización meteorológica del año y validación con estaciones (IDEAM en Colombia, INMET en Brasil, NOAA ISD en los demás países y datos propios).
 
 {C['2']}
   *_aermet.SFC / *_aermet.PFL    archivos de superficie y de perfil para AERMOD (SURFFILE / PROFFILE)

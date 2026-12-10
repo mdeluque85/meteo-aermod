@@ -4,7 +4,7 @@
 Herramienta interna de SERUANS ENVIRONMENT S.A.S. Repositorio privado.
 
 Se abre en el navegador, se escriben el nombre y las coordenadas del proyecto, se le da **Correr** y entrega el año
-meteorológico listo para AERMOD (`.SFC` y `.PFL`), con gráficas, validación con estaciones (IDEAM en Colombia, NOAA ISD en los demás países) e informe en Word.
+meteorológico listo para AERMOD (`.SFC` y `.PFL`), con gráficas, validación con estaciones (IDEAM en Colombia, INMET en Brasil, NOAA ISD en los demás países, y datos propios del usuario) e informe en Word.
 
 ```
 ERA5 ─► WRF 4.6.1 (18 km / 6 km) ─► MMIF 4.1.1 ─► AERMET 24142 ─► .SFC + .PFL para AERMOD
@@ -38,7 +38,8 @@ Las siguientes veces, `INICIAR.bat` abre la app en segundos. `DETENER.bat` la ap
    - Nombre del proyecto.
    - Coordenadas geográficas, planas CTM12 (Colombia) o UTM. La app detecta el país, la zona horaria (hora estándar local) y el sistema de coordenadas planas.
    - Año a modelar y núcleos del equipo.
-   - Validación con estaciones (sí/no) y radio de búsqueda: IDEAM en Colombia, NOAA ISD en los demás países y como respaldo.
+   - Validación con estaciones (sí/no) y radio de búsqueda: IDEAM en Colombia, INMET en Brasil, NOAA ISD en los demás países y como respaldo.
+   - Opcional: CSV con datos horarios propios (estación del proyecto o datos comprados al servicio nacional); hay plantilla en la app.
    - Opcional: capa de coberturas CORINE del proyecto (`.zip` con shapefile o `.gpkg`) y el campo con el código N3.
 2. **Correr**. El proyecto entra en cola y corre en segundo plano.
 3. **Proyectos** muestra el avance por etapa. Se puede cerrar el navegador o apagar el equipo: al iniciar de nuevo, sigue donde iba.

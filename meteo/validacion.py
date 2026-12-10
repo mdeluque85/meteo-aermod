@@ -1,7 +1,8 @@
 """Validación del WRF con estaciones meteorológicas cercanas al proyecto.
 
-Fuentes: en Colombia, estaciones automáticas del IDEAM (datos.gov.co); en los demás países, o si el IDEAM no
-responde, estaciones de NOAA ISD (aeropuertos y sinópticas, módulo isd).
+Fuentes: en Colombia, estaciones automáticas del IDEAM (datos.gov.co); en Brasil, las del INMET (módulo inmet);
+en los demás países, o si la fuente nacional no responde, NOAA ISD (aeropuertos y sinópticas, módulo isd).
+Si el usuario carga un CSV propio (módulo propios), esas estaciones se suman a las oficiales.
 1. Busca las estaciones con datos del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
 2. Descarga las series mes a mes y las lleva a valores horarios.
 3. Extrae el WRF (d02) en la celda de cada estación y del proyecto.
@@ -11,7 +12,7 @@ responde, estaciones de NOAA ISD (aeropuertos y sinópticas, módulo isd).
 import glob, json, math, time, urllib.parse, urllib.request
 from pathlib import Path
 import numpy as np, pandas as pd, netCDF4 as nc
-from . import isd
+from . import isd, inmet, propios
 
 DOM = "https://www.datos.gov.co"
 DATASETS = {"temperatura": "sbwg-7ju4", "humedad": "uext-mhny", "vel_viento": "sgfv-3yp8", "dir_viento": "kiw7-v9ta"}
@@ -143,8 +144,8 @@ def _escribir(log, txt):
     with open(log, "a") as fh: fh.write(txt + "\n")
 
 
-def buscar_estaciones(p, salida, log):
-    """IDEAM en Colombia; NOAA ISD en los demás países o si el IDEAM no devuelve estaciones."""
+def _oficiales(p, salida, log):
+    """Fuente oficial del país (IDEAM en Colombia, INMET en Brasil) y NOAA ISD en los demás o como respaldo."""
     if p.pais == "COL":
         try:
             est = estaciones(p, log)
@@ -153,16 +154,39 @@ def buscar_estaciones(p, salida, log):
         for e in est: e["fuente"] = "IDEAM"
         if est: return est
         _escribir(log, "Sin estaciones del IDEAM: se usan las de NOAA ISD")
+    if p.pais == "BRA":
+        try:
+            z = inmet.zip_anual(p.anio, lambda u: _get(u, intentos=3, timeout=600), DATOS_CACHE())
+            est = inmet.estaciones(p.lat, p.lon, p.anio, p.radio_km, z, MAX_ESTACIONES)
+            if est: return est
+            _escribir(log, "Sin estaciones del INMET en el radio: se usan las de NOAA ISD")
+        except Exception as ex:
+            _escribir(log, f"INMET: {ex}; se usan las de NOAA ISD")
     try:
         return isd.estaciones(p.lat, p.lon, p.anio, p.radio_km, _get, cache=Path(salida) / "isd", maximo=MAX_ESTACIONES)
     except Exception as ex:
         _escribir(log, f"NOAA ISD: {ex}"); return []
 
 
+def DATOS_CACHE():
+    from .config import DATOS
+    return Path(DATOS) / "observaciones"
+
+
+def buscar_estaciones(p, salida, log):
+    est = []
+    if p.obs_propias:
+        try:
+            est = propios.estaciones(p.obs_propias, p.lat, p.lon)
+        except Exception as ex:
+            _escribir(log, f"Datos propios: {ex}")
+    return est + _oficiales(p, salida, log)
+
+
 def fuente_txt(est):
     """'del IDEAM', 'de NOAA ISD' o 'del IDEAM y de NOAA ISD'."""
     f = sorted({e.get("fuente", "IDEAM") for e in est})
-    art = {"IDEAM": "del IDEAM", "NOAA ISD": "de NOAA ISD"}
+    art = {"IDEAM": "del IDEAM", "NOAA ISD": "de NOAA ISD", "INMET": "del INMET", "datos del usuario": "del usuario"}
     return " y ".join(art.get(x, f"de {x}") for x in f) or "del IDEAM"
 
 
@@ -176,13 +200,18 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
     COL_ISD = {"temperatura": "T", "humedad": "HR", "vel_viento": "VV", "dir_viento": "DV"}
     obs, filas = {}, []
     for k, e in enumerate(est):
-        if e.get("fuente") == "NOAA ISD":
+        if e.get("fuente") in ("NOAA ISD", "INMET", "datos del usuario"):
             try:
-                H = isd.serie(e, p.anio, p.utc, _get, Path(salida) / "isd")
+                if e["fuente"] == "NOAA ISD":
+                    H = isd.serie(e, p.anio, p.utc, _get, Path(salida) / "isd")
+                elif e["fuente"] == "INMET":
+                    H = inmet.serie(e, p.anio, p.utc, inmet.zip_anual(p.anio, _get, DATOS_CACHE()))
+                else:
+                    H = propios.serie(p.obs_propias, e, p.anio, p.utc, p.obs_hora)
                 for var, c in COL_ISD.items():
                     if H[c].notna().sum(): obs[(e["codigo"], var)] = H[c]
             except Exception as ex:
-                _escribir(log, f"NOAA ISD {e['codigo']}: {ex}")
+                _escribir(log, f"{e['fuente']} {e['codigo']}: {ex}")
         else:
             for var in e["variables"]:
                 try:
@@ -231,7 +260,7 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
 
 def nombre_excel(p, est):
     f = {e.get("fuente", "IDEAM") for e in est}
-    tag = "IDEAM" if f == {"IDEAM"} else "ISD" if f == {"NOAA ISD"} else "estaciones"
+    tag = {frozenset({"IDEAM"}): "IDEAM", frozenset({"NOAA ISD"}): "ISD", frozenset({"INMET"}): "INMET"}.get(frozenset(f), "estaciones")
     return f"Validacion_WRF_{tag}_{p.anio}.xlsx"
 
 

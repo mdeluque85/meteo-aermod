@@ -47,6 +47,8 @@ class Proyecto:
     pbl: str = "ysu"               # capa límite: "ysu" (YSU) o "mynn" (MYNN 2.5)
     topo_wind: int = 0             # 1 = corrección del viento por relieve no resuelto (Jiménez y Dudhia, 2012); solo con YSU
     meses: list = field(default_factory=lambda: list(range(1, 13)))   # meses a simular (prueba de configuración = un mes)
+    obs_propias: str = ""          # CSV de datos horarios del usuario para validar (opcional)
+    obs_hora: str = "local"        # hora del CSV propio: "local" (estándar del proyecto) o "utc"
     meses_latentes: list = field(default_factory=list)   # meses de vegetación latente (vacío = automáticos)
     pais: str = ""                 # ISO3; se calcula con las coordenadas
     tz: str = ""                   # zona horaria IANA del punto

@@ -83,3 +83,30 @@ def test_isd_lectura():
     h = isd.leer(csv, -5)
     assert h.loc["2025-01-01 00:00", "T"] == 21.5 and h.loc["2025-01-01 00:00", "VV"] == 4.1 and h.loc["2025-01-01 00:00", "DV"] == 180
     assert h.loc["2025-01-01 01:00", "VV"] == 0.0 and h["T"].isna().sum() == 1
+
+
+def test_inmet_lectura(tmp_path):
+    import zipfile
+    from meteo import inmet
+    csv = ("REGIAO:;SE\nUF:;SP\nESTACAO:;SAO PAULO - MIRANTE\nCODIGO (WMO):;A701\nLATITUDE:;-23,49638888\nLONGITUDE:;-46,62\n"
+           "ALTITUDE:;785,16\nDATA DE FUNDACAO:;25/07/06\n"
+           "Data;Hora UTC;PRECIPITAÇÃO TOTAL, HORÁRIO (mm);TEMPERATURA DO AR - BULBO SECO, HORARIA (°C);"
+           "UMIDADE RELATIVA DO AR, HORARIA (%);VENTO, DIREÇÃO HORARIA (gr) (° (gr));VENTO, RAJADA MAXIMA (m/s);VENTO, VELOCIDADE HORARIA (m/s);\n"
+           "2025/01/01;0300 UTC;0;22,4;81;140;3,1;1,2;\n2025/01/01;0400 UTC;0;-9999;80;150;2,8;0;\n")
+    z = tmp_path / "inmet_2025.zip"
+    with zipfile.ZipFile(z, "w") as zf: zf.writestr("2025/INMET_SE_SP_A701_SAO PAULO - MIRANTE_01-01-2025_A_31-12-2025.CSV", csv.encode("latin-1"))
+    est = inmet.estaciones(-23.55, -46.63, 2025, 30, z)
+    assert len(est) == 1 and est[0]["codigo"] == "A701" and est[0]["dist_km"] < 10
+    h = inmet.serie(est[0], 2025, -3, z)
+    assert h.loc["2025-01-01 00:00", "T"] == 22.4 and h.loc["2025-01-01 00:00", "DV"] == 140
+    assert h["T"].isna().loc["2025-01-01 01:00"] and h.loc["2025-01-01 01:00", "VV"] == 0 and h["DV"].isna().loc["2025-01-01 01:00"]
+
+
+def test_datos_propios(tmp_path):
+    from meteo import propios
+    f = tmp_path / "obs.csv"
+    f.write_text("estacion;lat;lon;fecha;vel_viento;dir_viento\nProy;7,16;-73,29;2025-01-01 05:00;1,5;90\nProy;7,16;-73,29;2025-01-01 06:00;2,0;100\n")
+    est = propios.estaciones(f, 7.158, -73.288)
+    assert est[0]["variables"] == ["vel_viento", "dir_viento"] and est[0]["dist_km"] < 1
+    h = propios.serie(f, est[0], 2025, -5, "utc")
+    assert h.loc["2025-01-01 00:00", "VV"] == 1.5 and h.loc["2025-01-01 01:00", "DV"] == 100 and h["T"].isna().all()

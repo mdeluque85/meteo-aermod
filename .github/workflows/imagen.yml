@@ -27,6 +27,18 @@ jobs:
           h = isd.serie(est[0], 2024, -5, V._get, "/tmp/isd")
           print(h.describe().round(2)); assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
           PY
+      - name: Prueba con red del INMET (São Paulo, 2024)
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          from meteo import inmet, validacion as V
+          z = inmet.zip_anual(2024, lambda u: V._get(u, intentos=2, timeout=900), "/tmp/inmet")
+          import os; print("ZIP", os.path.getsize(z) / 1e6, "MB")
+          est = inmet.estaciones(-23.55, -46.63, 2024, 40, z)
+          print([(e["codigo"], e["nombre"], e["dist_km"]) for e in est])
+          h = inmet.serie(est[0], 2024, -3, z)
+          print(h.describe().round(2)); assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
+          PY
   imagen:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
