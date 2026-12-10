@@ -19,6 +19,8 @@ jobs:
           from meteo import isd, validacion as V
           est = isd.estaciones(-12.05, -77.04, 2024, 30, V._get, cache="/tmp/isd")
           print([(e["codigo"], e["nombre"], e["dist_km"]) for e in est])
+          raw = V._get(isd.URL_DATOS.format(anio=2024, id=est[0]["cod_original"]))
+          print(len(raw), repr(raw[:600]))
           h = isd.serie(est[0], 2024, -5, V._get, "/tmp/isd")
           print(h.describe().round(2)); assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
           PY
