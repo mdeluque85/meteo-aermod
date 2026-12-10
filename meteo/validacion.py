@@ -1,6 +1,7 @@
 """Validación del WRF con estaciones meteorológicas cercanas al proyecto.
 
-Fuentes: en Colombia, estaciones automáticas del IDEAM (datos.gov.co); en Brasil, las del INMET (módulo inmet);
+Fuentes: en Colombia, estaciones automáticas del IDEAM (datos.gov.co); en Brasil, las del INMET (módulo inmet); en Chile, las de la DMC con la
+cuenta del usuario (módulo dmc);
 en los demás países, o si la fuente nacional no responde, NOAA ISD (aeropuertos y sinópticas, módulo isd).
 Si el usuario carga un CSV propio (módulo propios), esas estaciones se suman a las oficiales.
 1. Busca las estaciones con datos del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
@@ -12,7 +13,7 @@ Si el usuario carga un CSV propio (módulo propios), esas estaciones se suman a 
 import glob, json, math, time, urllib.parse, urllib.request
 from pathlib import Path
 import numpy as np, pandas as pd, netCDF4 as nc
-from . import isd, inmet, propios
+from . import isd, inmet, propios, dmc
 
 DOM = "https://www.datos.gov.co"
 DATASETS = {"temperatura": "sbwg-7ju4", "humedad": "uext-mhny", "vel_viento": "sgfv-3yp8", "dir_viento": "kiw7-v9ta"}
@@ -154,6 +155,17 @@ def _oficiales(p, salida, log):
         for e in est: e["fuente"] = "IDEAM"
         if est: return est
         _escribir(log, "Sin estaciones del IDEAM: se usan las de NOAA ISD")
+    if p.pais == "CHL":
+        cred = dmc.credenciales(_config_dir())
+        if not cred:
+            _escribir(log, "Chile: sin cuenta de la DMC en Configuración; se usan las estaciones de NOAA ISD")
+        else:
+            try:
+                est = dmc.estaciones(p.lat, p.lon, p.radio_km, lambda u: _get(u, intentos=3, timeout=120), cred, MAX_ESTACIONES)
+                if est: return est
+                _escribir(log, "Sin estaciones de la DMC en el radio: se usan las de NOAA ISD")
+            except Exception as ex:
+                _escribir(log, f"{ex}; se usan las de NOAA ISD")
     if p.pais == "BRA":
         try:
             z = inmet.zip_anual(p.anio, lambda u: _get(u, intentos=3, timeout=600), DATOS_CACHE())
@@ -166,6 +178,11 @@ def _oficiales(p, salida, log):
         return isd.estaciones(p.lat, p.lon, p.anio, p.radio_km, _get, cache=Path(salida) / "isd", maximo=MAX_ESTACIONES)
     except Exception as ex:
         _escribir(log, f"NOAA ISD: {ex}"); return []
+
+
+def _config_dir():
+    from .config import CDSAPI_RC
+    return Path(CDSAPI_RC).parent
 
 
 def DATOS_CACHE():
@@ -186,7 +203,7 @@ def buscar_estaciones(p, salida, log):
 def fuente_txt(est):
     """'del IDEAM', 'de NOAA ISD' o 'del IDEAM y de NOAA ISD'."""
     f = sorted({e.get("fuente", "IDEAM") for e in est})
-    art = {"IDEAM": "del IDEAM", "NOAA ISD": "de NOAA ISD", "INMET": "del INMET", "datos del usuario": "del usuario"}
+    art = {"IDEAM": "del IDEAM", "NOAA ISD": "de NOAA ISD", "INMET": "del INMET", "DMC": "de la DMC", "datos del usuario": "del usuario"}
     return " y ".join(art.get(x, f"de {x}") for x in f) or "del IDEAM"
 
 
@@ -200,10 +217,13 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
     COL_ISD = {"temperatura": "T", "humedad": "HR", "vel_viento": "VV", "dir_viento": "DV"}
     obs, filas = {}, []
     for k, e in enumerate(est):
-        if e.get("fuente") in ("NOAA ISD", "INMET", "datos del usuario"):
+        if e.get("fuente") in ("NOAA ISD", "INMET", "DMC", "datos del usuario"):
             try:
                 if e["fuente"] == "NOAA ISD":
                     H = isd.serie(e, p.anio, p.utc, _get, Path(salida) / "isd")
+                elif e["fuente"] == "DMC":
+                    H = dmc.serie(e, p.anio, p.utc, lambda u: _get(u, intentos=3, timeout=120), dmc.credenciales(_config_dir()),
+                                  DATOS_CACHE())
                 elif e["fuente"] == "INMET":
                     H = inmet.serie(e, p.anio, p.utc, inmet.zip_anual(p.anio, _get, DATOS_CACHE()))
                 else:
@@ -260,7 +280,7 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
 
 def nombre_excel(p, est):
     f = {e.get("fuente", "IDEAM") for e in est}
-    tag = {frozenset({"IDEAM"}): "IDEAM", frozenset({"NOAA ISD"}): "ISD", frozenset({"INMET"}): "INMET"}.get(frozenset(f), "estaciones")
+    tag = {frozenset({"IDEAM"}): "IDEAM", frozenset({"NOAA ISD"}): "ISD", frozenset({"INMET"}): "INMET", frozenset({"DMC"}): "DMC"}.get(frozenset(f), "estaciones")
     return f"Validacion_WRF_{tag}_{p.anio}.xlsx"
 
 

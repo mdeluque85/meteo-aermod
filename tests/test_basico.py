@@ -110,3 +110,27 @@ def test_datos_propios(tmp_path):
     assert est[0]["variables"] == ["vel_viento", "dir_viento"] and est[0]["dist_km"] < 1
     h = propios.serie(f, est[0], 2025, -5, "utc")
     assert h.loc["2025-01-01 00:00", "VV"] == 1.5 and h.loc["2025-01-01 01:00", "DV"] == 100 and h["T"].isna().all()
+
+
+def test_dmc_lectura():
+    from meteo import dmc
+    reg = [{"momento": "2025-01-01 04:00:00", "temperatura": "18.0 °C", "humedadRelativa": "70 %",
+            "fuerzaDelVientoPromedio10Minutos": "10.0 kt", "direccionDelVientoPromedio10Minutos": "200 °"},
+           {"momento": "2025-01-01 04:15:00", "temperatura": "19.0 °C", "humedadRelativa": "72 %",
+            "fuerzaDelVientoPromedio10Minutos": "6.0 kt", "direccionDelVientoPromedio10Minutos": "220 °"},
+           {"momento": "2025-01-01 05:00:00", "temperatura": None, "humedadRelativa": "75 %",
+            "fuerzaDelVientoPromedio10Minutos": "0.0 kt", "direccionDelVientoPromedio10Minutos": "0 °"}]
+    h = dmc.leer(reg, -4)
+    assert h.loc["2025-01-01 00:00", "T"] == 18.5 and abs(h.loc["2025-01-01 00:00", "VV"] - 8 * dmc.KT) < 1e-9
+    assert h.loc["2025-01-01 00:00", "DV"] == 200 and h["DV"].isna().loc["2025-01-01 01:00"] and h["T"].isna().loc["2025-01-01 01:00"]
+
+
+def test_dmc_credenciales_sin_token_en_errores(tmp_path):
+    from meteo import dmc
+    dmc.guardar_credenciales(tmp_path, "a@b.cl", "SECRETO123")
+    assert dmc.credenciales(tmp_path)["token"] == "SECRETO123"
+    def falla(u): raise RuntimeError(f"No se pudo consultar {u}")
+    try:
+        dmc.estaciones(-33.4, -70.6, 50, falla, dmc.credenciales(tmp_path))
+    except RuntimeError as ex:
+        assert "SECRETO123" not in str(ex) and "a@b.cl" not in str(ex)

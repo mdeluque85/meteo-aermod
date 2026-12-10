@@ -22,6 +22,25 @@ if st.button("Guardar clave", disabled=not clave.strip()):
     os.chmod(CDSAPI_RC, 0o600)
     st.success("Clave guardada.")
 
+st.subheader("Cuenta de la Dirección Meteorológica de Chile (opcional)")
+st.markdown("""
+Solo para proyectos en Chile: con ella la validación usa las estaciones automáticas de la DMC (datos cada 15 minutos)
+en lugar de las de aeropuertos de NOAA ISD.
+1. Regístrate gratis en el [Portal de Servicios Climáticos](https://climatologia.meteochile.gob.cl/application/usuario/loginUsuario)
+   y confirma el correo.
+2. Copia la clave personal (token) de los servicios web que te envían al confirmar la cuenta.
+3. Escribe aquí el correo de la cuenta y la clave. Se guardan solo en este equipo, en la carpeta `config`.
+""")
+from meteo import dmc
+if dmc.credenciales(CDSAPI_RC.parent):
+    st.success("Hay una cuenta de la DMC guardada.")
+c1, c2 = st.columns(2)
+dmc_u = c1.text_input("Correo de la cuenta DMC")
+dmc_t = c2.text_input("Clave (token) DMC", type="password")
+if st.button("Guardar cuenta DMC", disabled=not (dmc_u.strip() and dmc_t.strip())):
+    dmc.guardar_credenciales(CDSAPI_RC.parent, dmc_u, dmc_t)
+    st.success("Cuenta guardada.")
+
 st.subheader("Espacio en disco")
 try:
     import shutil

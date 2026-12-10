@@ -36,7 +36,10 @@ reg = region.info(lat, lon)
 dentro = bool(reg["pais"])
 if dentro:
     import pydeck as pdk
-    fuente_val = {"COL": "IDEAM (y NOAA ISD de respaldo)", "BRA": "INMET (y NOAA ISD de respaldo)"}.get(
+    from meteo import dmc as _dmc
+    fuente_val = {"COL": "IDEAM (y NOAA ISD de respaldo)", "BRA": "INMET (y NOAA ISD de respaldo)",
+                  "CHL": "DMC (y NOAA ISD de respaldo)" if _dmc.credenciales(CDSAPI_RC.parent)
+                         else "NOAA ISD (guarda tu cuenta de la DMC en Configuración para usar sus estaciones)"}.get(
         reg["pais"], "NOAA ISD (aeropuertos y estaciones sinópticas)")
     st.success(f"**{region.nombre_pais(reg['pais'])}** · zona horaria {reg['tz']} (hora estándar UTC{reg['utc']:+g}) · "
                f"coordenadas planas {region.nombre_crs(reg['epsg'])} · validación con {fuente_val}")
@@ -54,7 +57,7 @@ anio = c1.selectbox("Año a modelar", list(range(anio_max, 2014, -1)), help="ERA
 nucleos = c2.slider("Núcleos del equipo para WRF", 1, max(os.cpu_count() or 4, 2), min(6, os.cpu_count() or 4),
                     help="Más núcleos = más rápido. Deja al menos 1 o 2 libres para usar el computador.")
 validar = c3.checkbox("Validar con estaciones meteorológicas", value=True)
-radio = st.slider("Radio de búsqueda de estaciones (km)", 20, 150, 60 if reg.get("pais") in ("COL", "BRA") else 100,
+radio = st.slider("Radio de búsqueda de estaciones (km)", 20, 150, 60 if reg.get("pais") in ("COL", "BRA", "CHL") else 100,
                   help="Donde se usa NOAA ISD las estaciones son sobre todo aeropuertos: conviene un radio mayor.") if validar else 60
 obs_arch, obs_hora = None, "local"
 if validar:

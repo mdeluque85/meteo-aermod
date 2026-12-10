@@ -39,6 +39,14 @@ jobs:
           h = inmet.serie(est[0], 2024, -3, z)
           print(h.describe().round(2)); assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
           PY
+      - name: Prueba con red de la DMC (catálogo público de estaciones, Santiago)
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          from meteo import dmc, validacion as V
+          est = dmc.estaciones(-33.45, -70.66, 60, lambda u: V._get(u, intentos=2, timeout=60), None)
+          print([(e["codigo"], e["nombre"], e["dist_km"]) for e in est]); assert est
+          PY
   imagen:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
