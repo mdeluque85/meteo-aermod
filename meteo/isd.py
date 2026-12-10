@@ -11,7 +11,8 @@ import io, math, numpy as np, pandas as pd
 from pathlib import Path
 
 URL_LISTA = "https://www.ncei.noaa.gov/pub/data/noaa/isd-history.csv"
-URL_DATOS = "https://www.ncei.noaa.gov/data/global-hourly/access/{anio}/{id}.csv"
+URL_DATOS = ["https://www.ncei.noaa.gov/data/global-hourly/access/{anio}/{id}.csv",       # NCEI
+             "https://noaa-global-hourly-pds.s3.amazonaws.com/{anio}/{id}.csv"]          # copia en AWS Open Data
 MALA_CALIDAD = set("2367")
 TIPOS = {"FM-15", "FM-12", "FM-14", "AUTO", "SAO", "SY-MT", "SY-SA", "SY-AU", "SAOSP"}
 VARIABLES = ["temperatura", "humedad", "vel_viento", "dir_viento"]
@@ -81,7 +82,17 @@ def serie(est, anio, utc, get, cache):
     """Las cuatro series horarias (DataFrame) de una estación para el año, con caché en disco."""
     f = Path(cache) / f"{est['cod_original']}_{anio}.csv"
     if not f.exists():
-        f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(get(URL_DATOS.format(anio=anio, id=est["cod_original"])))
+        f.parent.mkdir(parents=True, exist_ok=True); ultimo = None
+        for u in URL_DATOS:                     # NCEI a veces responde con una página HTML (migración a la nube)
+            try:
+                b = get(u.format(anio=anio, id=est["cod_original"]))
+            except Exception as ex:
+                ultimo = ex; continue
+            if b[:40].lstrip().startswith(b'"STATION"') or b[:20].startswith(b"STATION"):
+                f.write_bytes(b); break
+            ultimo = RuntimeError(f"{u.split('/')[2]} no devolvió un CSV de ISD")
+        else:
+            raise ultimo or RuntimeError("Sin datos ISD")
     h = leer(f.read_bytes(), utc)
     idx = pd.date_range(f"{anio}-01-01", f"{anio}-12-31 23:00", freq="1h")
     return h.reindex(idx)
