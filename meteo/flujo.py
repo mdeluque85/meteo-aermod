@@ -38,7 +38,7 @@ def correr_proyecto(p):
             raise
         escribir_estado(p, e)
 
-    geo = lambda: p.carpeta / "wrf" / "wps" / "geo_em.d02.nc"
+    geo = lambda: p.carpeta / "wrf" / "wps" / f"geo_em.{wrf.dominio_salida(p)}.nc"     # d03 si está activo
     try:
         etapa("geog", lambda a: wrf.preparar_geog(log, a))
         etapa("dominios", lambda a: wrf.dominios(p, log))
@@ -62,7 +62,8 @@ def correr_proyecto(p):
         def ma(a):
             m0, m1 = min(p.meses), max(p.meses)
             fin = f"{p.anio + 1} 01 01 00" if m1 == 12 else f"{p.anio} {m1 + 1:02d} 01 00"
-            r = mmif_aermet.correr(p, wrf.archivos_wrfout(p), res, log, nombre=_corto(p), inicio=f"{p.anio} {m0:02d} 01 01", final=fin)
+            r = mmif_aermet.correr(p, wrf.archivos_wrfout(p), res, log, nombre=_corto(p), inicio=f"{p.anio} {m0:02d} 01 01", final=fin,
+                                  dominio="d03 (2 km)" if wrf.n_dominios(p) == 3 else "d02 (6 km)")
             json.dump(r, open(res / "aermet.json", "w"))
             for k in ("sfc", "pfl"): shutil.copy(r[k], res)
             return f"{r['horas']} horas, {r['pct_validas']} % con viento válido"
@@ -89,9 +90,10 @@ def correr_proyecto(p):
             a(0.3, "Gráficas listas; elaborando mapas")
             wps = p.carpeta / "wrf" / "wps"; est = []
             est = validacion.leer_estaciones(vd)
-            tareas = [("mapa_punto_wrf.png", lambda f: mapas.mapa_punto_wrf(p, wps / "geo_em.d02.nc", f)),
-                      ("mapa_dominios_wrf.png", lambda f: mapas.mapa_dominios(p, wps / "geo_em.d01.nc", wps / "geo_em.d02.nc", f)),
-                      ("mapa_coberturas.png", lambda f: mapas.mapa_coberturas(p, wps / "geo_em.d02.nc", f))]
+            gs = [wps / f"geo_em.d0{k}.nc" for k in range(1, wrf.n_dominios(p) + 1)]
+            tareas = [("mapa_punto_wrf.png", lambda f: mapas.mapa_punto_wrf(p, geo(), f)),
+                      ("mapa_dominios_wrf.png", lambda f: mapas.mapa_dominios(p, gs, f)),
+                      ("mapa_coberturas.png", lambda f: mapas.mapa_coberturas(p, geo(), f))]
             if est: tareas.append(("mapa_estaciones.png", lambda f: mapas.mapa_estaciones(p, est, f)))
             for k, (n, fn) in enumerate(tareas):
                 try:

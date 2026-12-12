@@ -11,12 +11,12 @@ def _correr(cmd, cwd, propio, log):
     return r
 
 
-def correr(p, wrfout, sup_dir, log, nombre="PROY", inicio=None, final=None):
+def correr(p, wrfout, sup_dir, log, nombre="PROY", inicio=None, final=None, dominio="d02 (6 km)"):
     d = p.carpeta / "mmif"; d.mkdir(parents=True, exist_ok=True)
     for f in d.glob(f"{nombre}*"): f.unlink()
     ini = inicio or f"{p.anio} 01 01 01"; fin = final or f"{p.anio + 1} 01 01 00"
     tz = int(p.utc) if float(p.utc).is_integer() else p.utc      # hora estándar local (LST), sin horario de verano
-    lineas = [f"; MMIF 4.1.1 - {p.nombre} - WRF d02 (6 km), ERA5, {p.anio}. Hora estándar local {p.utc_txt}",
+    lineas = [f"; MMIF 4.1.1 - {p.nombre} - WRF {dominio}, ERA5, {p.anio}. Hora estándar local {p.utc_txt}",
               f"start    {ini}", f"stop     {fin}", f"TimeZone {tz}",
               "layers   top 20 40 80 160 320 640 1200 2000 3000 4000",
               "aer_mixht      AERMET", "aer_min_mixht  1.0", "aer_min_obuk   1.0", "aer_min_speed  0.0", "aer_use_NEW    T",

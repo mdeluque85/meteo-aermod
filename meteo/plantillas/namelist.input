@@ -63,13 +63,13 @@
  ra_sw_physics      = 4,     4,      ! RRTMG
  radt               = 15,    15,
  bl_pbl_physics     = __PBL__,     __PBL__,      ! 1 = YSU, 5 = MYNN 2.5
- topo_wind          = __TOPO__,     __TOPO__,     ! 1 = Jiménez y Dudhia (2012), solo con YSU
+ topo_wind          = __TOPO1__,     __TOPO2__,     ! 1 = Jiménez y Dudhia (2012), solo con YSU; por dominio
  sf_sfclay_physics  = 1,     1,      ! MM5 revisada
  sf_surface_physics = 2,     2,      ! Noah LSM
  num_soil_layers    = 4,
  num_land_cat       = 61,                  ! CGLC-MODIS-LCZ (61 categorías)
  use_wudapt_lcz     = 0,                   ! sin esquema urbano: LCZ tratadas como urbano
- cu_physics         = 3,     3,      ! Grell-Freitas (adaptado a escala, apto para 6 km)
+ cu_physics         = 3,     3,      ! Grell-Freitas (adaptado a escala, apto para 6 km); apagado en d03 (2 km)
  cudt               = 0,     0,
  isfflx             = 1,
  ifsnow             = 0,

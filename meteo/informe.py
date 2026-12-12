@@ -46,6 +46,14 @@ def _liviana(ruta, maxw=2400):
     b = io.BytesIO(); im.save(b, "JPEG", quality=85); b.seek(0); return b
 
 
+def _topo_txt(p):
+    from .wrf import topo_por_dominio
+    t = topo_por_dominio(p)
+    if not any(t): return "No"
+    doms = [f"d0{k + 1}" for k, v in enumerate(t) if v]
+    return "Jiménez y Dudhia (topo_wind = 1) en " + (", ".join(doms[:-1]) + " y " + doms[-1] if len(doms) > 1 else doms[0])
+
+
 def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
     doc = Document()
     st = doc.styles["Normal"]; st.font.name = "Arial"; st.font.size = Pt(10.5)
@@ -136,20 +144,24 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
         ["Periodo", f"1 de enero a 31 de diciembre de {p.anio}, en 12 corridas mensuales con 24 horas de ajuste que se descartan" if p.anio_completo
                     else f"{', '.join(MESES[m - 1] for m in sorted(p.meses))} de {p.anio} (prueba de configuración), con 24 horas de ajuste que se descartan"],
         ["Dominios", f"Dos dominios anidados centrados en el proyecto ({lat3}): d01 de 18 km "
-                     "(91 × 91 puntos) y d02 de 6 km (55 × 55 puntos), relación de anidamiento 3"],
+                     "(91 × 91 puntos) y d02 de 6 km (55 × 55 puntos), relación de anidamiento 3" if not p.d03 else
+                     f"Tres dominios anidados centrados en el proyecto ({lat3}): d01 de 18 km (91 × 91 puntos), d02 de 6 km "
+                     f"(55 × 55 puntos) y d03 de 2 km ({p.d03_celdas} × {p.d03_celdas} puntos), relación de anidamiento 3 y paso de "
+                     "tiempo con razón 3 entre dominios; terreno GMTED2010 de 30\" y uso del suelo CGLC de 100 m en d03"],
         ["Proyección", "Mercator" if proyeccion(p.lat) == "mercator" else "Lambert conforme"], ["Niveles verticales", "45 niveles"],
         ["Uso del suelo", "CGLC-MODIS-LCZ (61 categorías)"], ["Microfísica", "Thompson (opción 8)"],
         ["Radiación de onda larga y corta", "RRTMG (opción 4)"], ["Capa superficial", "MM5 revisada (opción 1)"],
         ["Modelo de suelo", "Noah (opción 2)"], ["Capa límite planetaria", "MYNN 2.5 (opción 5)" if p.pbl == "mynn" else "Yonsei University, YSU (opción 1)"],
-        ["Corrección del viento por relieve", "Jiménez y Dudhia (topo_wind = 1)" if p.topo_wind and p.pbl != "mynn" else "No"],
-        ["Cúmulos", "Grell-Freitas (opción 3) en ambos dominios"],
+        ["Corrección del viento por relieve", _topo_txt(p)],
+        ["Cúmulos", "Grell-Freitas (opción 3) en ambos dominios" if not p.d03 else
+                    "Grell-Freitas (opción 3) en d01 y d02; sin parametrización en d03 (convección resuelta a 2 km)"],
         ["Asimilación", "Nudging de análisis a ERA5 solo en d01 y fuera de la capa límite"]], [5.0, 10.6])
     if m("mapa_dominios_wrf.png", "Dominios de modelación del modelo WRF"): pass
     m("mapa_punto_wrf.png", "Ubicación del punto de extracción del modelo WRF")
 
     # ------------------------------------------------------------------ 3
     h("3. Procesamiento con MMIF y AERMET")
-    p_(f"Las salidas horarias del dominio d02 se procesaron con MMIF (Mesoscale Model Interface) versión 4.1.1 en la celda del proyecto "
+    p_(f"Las salidas horarias del dominio {'d03 (2 km)' if p.d03 else 'd02 (6 km)'} se procesaron con MMIF (Mesoscale Model Interface) versión 4.1.1 en la celda del proyecto "
        f"({lat_txt}), en hora estándar local {p.utc_txt}, para generar los archivos de entrada de AERMET 24142 en la vía "
        f"de datos pronosticados (datos de superficie y perfiles verticales). La altura de mezcla se calculó con AERMET. El archivo de "
        f"superficie resultante tiene {_n(aer['horas'], 0)} horas, de las cuales {_n(aer['horas_sin_viento'], 0)} están sin dato de viento "

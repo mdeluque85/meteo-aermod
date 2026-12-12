@@ -1,5 +1,5 @@
 """Datos geográficos, dominios, descarga de ERA5 y corridas de WRF (WPS + real + wrf)."""
-import calendar, datetime as dt, glob, os, shutil, subprocess, tarfile, urllib.request
+import calendar, datetime as dt, glob, json, os, re, shutil, subprocess, tarfile, time, urllib.request
 from pathlib import Path
 from .config import DATOS, WPS_DIR, WRF_DIR, PLANTILLAS, CDSAPI_RC
 
@@ -52,11 +52,80 @@ def proyeccion(lat):
     return "mercator" if abs(lat) <= 20 else "lambert"
 
 
+# ------------------------------------------------------------------ d03 (2 km, opcional)
+E_D02, MARGEN_D03 = 55, 5          # puntos de d02 por lado y celdas mínimas entre el borde de d03 y el de d02
+
+
+def n_dominios(p):
+    return 3 if getattr(p, "d03", False) else 2
+
+
+def dominio_salida(p):
+    """Dominio que leen MMIF, la validación y la superficie: d03 si está activo, si no d02."""
+    return f"d0{n_dominios(p)}"
+
+
+def revisar_d03(n):
+    """Mensaje de error si el tamaño de d03 no es válido (None si está bien)."""
+    if n < 13: return "d03 debe tener al menos 13 puntos por lado"
+    if (n - 1) % 3: return f"(e_we − 1) y (e_sn − 1) deben ser múltiplos de 3; con {n} puntos queda {n - 1}"
+    if (n - 1) // 3 > (E_D02 - 1) - 2 * MARGEN_D03:
+        return f"d03 de {n} puntos ({(n - 1) * 2} km) no cabe en d02 dejando {MARGEN_D03} celdas de margen: máximo {3 * (E_D02 - 1 - 2 * MARGEN_D03) + 1} puntos"
+    return None
+
+
+def inicio_d03(n):
+    """i_parent_start = j_parent_start de d03 en d02 para centrarlo en el proyecto (centro de d02 = punto 28)."""
+    return (E_D02 + 1) // 2 - ((n - 1) // 3) // 2
+
+
+def topo_por_dominio(p):
+    nd = n_dominios(p)
+    t = list(p.topo_wind_dom or [])[:nd] or [int(p.topo_wind)] * nd
+    t += [t[-1]] * (nd - len(t))
+    return [int(x) if p.pbl != "mynn" else 0 for x in t]     # topo_wind solo funciona con YSU
+
+
+def _columna_d03(texto, valores, excluir=("fg_name",)):
+    """Agrega la columna de d03 a cada línea de la forma 'clave = v1, v2,': el valor de 'valores' o el mismo de d02."""
+    out = []
+    for l in texto.splitlines():
+        m = re.match(r"^(\s*)(\w+)(\s*=\s*)(.*?)(\s*!.*)?$", l)
+        if m and m.group(2) not in excluir:
+            partes = [x.strip() for x in m.group(4).rstrip().rstrip(",").split(",")]
+            if len(partes) == 2:
+                v3 = valores.get(m.group(2), partes[1])
+                l = f"{m.group(1)}{m.group(2)}{m.group(3)}{partes[0]}, {partes[1]}, {v3},{m.group(5) or ''}"
+        out.append(l)
+    return re.sub(r"(?m)^(\s*max_dom\s*=\s*)2", r"\g<1>3", "\n".join(out) + "\n")
+
+
 def _wps_nml(p, ini, fin, prefijo):
     t = (PLANTILLAS / "namelist.wps").read_text()
     for a, b in [("__INICIO__", ini), ("__FIN__", fin), ("__PREFIJO__", prefijo), ("__GEOG__", f"{GEOG}/"),
                  ("__LAT__", f"{p.lat:.4f}"), ("__LON__", f"{p.lon:.4f}"), ("__PROY__", proyeccion(p.lat))]:
         t = t.replace(a, b)
+    if n_dominios(p) == 3:
+        n, i0 = p.d03_celdas, inicio_d03(p.d03_celdas)
+        # Terreno GMTED2010 30" y uso del suelo CGLC-MODIS-LCZ (100 m): la mayor resolución disponible en WPS_GEOG
+        t = _columna_d03(t, dict(parent_id="2", parent_grid_ratio="3", i_parent_start=str(i0), j_parent_start=str(i0),
+                                 e_we=str(n), e_sn=str(n)))
+    return t
+
+
+def _wrf_nml(p, ini, fin, hf):
+    t = (PLANTILLAS / "namelist.input").read_text()
+    topo = topo_por_dominio(p)
+    for a, b in [("__SY__", f"{ini.year}"), ("__SM__", f"{ini.month:02d}"), ("__SD__", f"{ini.day:02d}"),
+                 ("__EY__", f"{fin.year}"), ("__EM__", f"{fin.month:02d}"), ("__ED__", f"{fin.day:02d}"), ("__HF__", f"{hf:02d}"),
+                 ("__PBL__", "5" if p.pbl == "mynn" else "1"), ("__TOPO1__", str(topo[0])), ("__TOPO2__", str(topo[1]))]:
+        t = t.replace(a, b)
+    if n_dominios(p) == 3:
+        n, i0 = p.d03_celdas, inicio_d03(p.d03_celdas)
+        # d03: 2 km, paso de tiempo con razón 3 respecto a d02, sin cúmulos, sin nudging, misma física que d02
+        t = _columna_d03(t, dict(dx="2000", dy="2000", e_we=str(n), e_sn=str(n), grid_id="3", parent_id="2",
+                                 i_parent_start=str(i0), j_parent_start=str(i0), parent_grid_ratio="3", parent_time_step_ratio="3",
+                                 topo_wind=str(topo[2]), cu_physics="0", grid_fdda="0", gfdda_end_h="0"))
     return t
 
 
@@ -78,12 +147,14 @@ def trabajo_wps(p):
 
 
 def dominios(p, log):
-    d = trabajo_wps(p)
-    if (d / "geo_em.d02.nc").exists():
+    d = trabajo_wps(p); ult = d / f"geo_em.{dominio_salida(p)}.nc"
+    if ult.exists():
         return
+    if n_dominios(p) == 3 and (err := revisar_d03(p.d03_celdas)):
+        raise RuntimeError(f"Tamaño de d03 no válido: {err}")
     (d / "namelist.wps").write_text(_wps_nml(p, f"{p.anio}-01-01_00:00:00", f"{p.anio}-01-02_00:00:00", "ERA5PL"))
     correr("./geogrid.exe", d, log)
-    if not (d / "geo_em.d02.nc").exists():
+    if not ult.exists():
         raise RuntimeError("geogrid no generó los dominios (ver registro)")
 
 
@@ -185,7 +256,7 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
         correr("./ungrib.exe", wps, log)
         for f in glob.glob(str(wps / "GRIBFILE.*")): os.remove(f)
     correr("./metgrid.exe", wps, log)
-    if not glob.glob(str(wps / "met_em.d02.*")):
+    if not glob.glob(str(wps / f"met_em.{dominio_salida(p)}.*")):
         raise RuntimeError(f"metgrid falló en {etiq} (ver registro)")
     for f in glob.glob(str(wps / "ERA5*:*")): os.remove(f)
     for pat in ["met_em.d0*", "wrfinput_d0*", "wrfbdy_d01", "wrffdda_d0*", "wrflowinp_d0*", "rsl.*", "wrfout_d0*"]:
@@ -193,15 +264,12 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
             if os.path.islink(f) or os.path.isfile(f): os.remove(f)
     for f in glob.glob(str(wps / "met_em.d0*")):
         os.symlink(f, run / os.path.basename(f))
-    t = (PLANTILLAS / "namelist.input").read_text()
-    for a, b in [("__SY__", f"{ini.year}"), ("__SM__", f"{ini.month:02d}"), ("__SD__", f"{ini.day:02d}"),
-                 ("__EY__", f"{fin.year}"), ("__EM__", f"{fin.month:02d}"), ("__ED__", f"{fin.day:02d}"), ("__HF__", f"{hf:02d}"),
-                 ("__PBL__", "5" if p.pbl == "mynn" else "1"), ("__TOPO__", str(int(p.topo_wind) if p.pbl != "mynn" else 0))]:
-        t = t.replace(a, b)
-    (run / "namelist.input").write_text(t)
+    (run / "namelist.input").write_text(_wrf_nml(p, ini, fin, hf))
     mpi = _mpirun(p.nucleos)
     for exe, ok in [("real.exe", "SUCCESS COMPLETE REAL"), ("wrf.exe", "SUCCESS COMPLETE WRF")]:
+        t0 = time.time()
         correr(f"ulimit -s unlimited; {mpi} ./{exe}", run, log)
+        if exe == "wrf.exe": _tiempo(p, etiq, ini, fin, hf, time.time() - t0, log)
         rsl = run / "rsl.error.0000"
         if exe == "real.exe" and p.nucleos > 1 and rsl.exists() and not (run / f"rsl.error.{p.nucleos - 1:04d}").exists():
             raise RuntimeError("MPI no repartió el trabajo entre los núcleos (corrieron copias independientes). "
@@ -214,11 +282,25 @@ def correr_periodo(p, etiq, ini, fin, hf, log):
                     fh.write("\n".join(rsl.read_text(errors="ignore").splitlines()[-40:]) + "\n")
             raise RuntimeError(f"{exe} falló en {etiq} (ver rsl_{exe}_{etiq}.txt)")
     salida.mkdir(parents=True, exist_ok=True)
-    for f in glob.glob(str(run / "wrfout_d02*")):
+    for f in glob.glob(str(run / "wrfout_d02*")) + glob.glob(str(run / "wrfout_d03*")):
         shutil.move(f, salida / os.path.basename(f))
     for f in glob.glob(str(run / "wrfout_d01*")) + glob.glob(str(wps / "met_em.d0*")) + glob.glob(str(run / "met_em.d0*")):
         os.remove(f)
     (salida / ".listo").write_text("ok")
+
+
+def _tiempo(p, etiq, ini, fin, hf, seg, log):
+    """Registra el tiempo de wrf.exe por día simulado (incluido el día de ajuste) para estimar el costo."""
+    dias = (fin - ini).days + hf / 24
+    r = dict(periodo=etiq, dias_simulados=round(dias, 2), minutos=round(seg / 60, 1), min_por_dia=round(seg / 60 / max(dias, 1e-6), 1),
+             dominios=n_dominios(p), d03_celdas=p.d03_celdas if n_dominios(p) == 3 else None, topo_wind=topo_por_dominio(p),
+             nucleos=p.nucleos, fecha=time.strftime("%Y-%m-%d %H:%M"))
+    with open(log, "a") as fh:
+        fh.write(f"\nTiempo de wrf.exe en {etiq}: {r['minutos']} min para {dias:g} días = {r['min_por_dia']} min por día simulado "
+                 f"({r['dominios']} dominios, {p.nucleos} núcleos)\n")
+    f = p.carpeta / "tiempos_wrf.json"
+    t = json.loads(f.read_text()) if f.exists() else []
+    f.write_text(json.dumps(t + [r], indent=1, ensure_ascii=False))
 
 
 def periodos_proyecto(p):
@@ -240,13 +322,14 @@ def correr_anio(p, log, avance):
     avance(1.0, "Año completo" if p.anio_completo else f"{len(per)} mes(es) simulado(s)")
 
 
-def archivos_wrfout(p):
-    """wrfout_d02 del año sin el día de arranque, en orden, incluido 00-06 UTC del 1-ene siguiente."""
-    s = p.carpeta / "wrf" / "salidas"; out = []
+def archivos_wrfout(p, dominio=None):
+    """wrfout del dominio de salida (d03 si está activo, si no d02) del año sin el día de arranque, en orden,
+    incluido 00-06 UTC del 1-ene siguiente."""
+    s = p.carpeta / "wrf" / "salidas"; out = []; d = dominio or dominio_salida(p)
     for m in sorted(p.meses):
-        out += sorted(glob.glob(str(s / f"{p.anio}-{m:02d}" / f"wrfout_d02_{p.anio}-{m:02d}-*")))
+        out += sorted(glob.glob(str(s / f"{p.anio}-{m:02d}" / f"wrfout_{d}_{p.anio}-{m:02d}-*")))
         if m < 12 and (m + 1) not in p.meses:
-            out += sorted(glob.glob(str(s / f"{p.anio}-{m:02d}" / f"wrfout_d02_{p.anio}-{m + 1:02d}-01_*")))
+            out += sorted(glob.glob(str(s / f"{p.anio}-{m:02d}" / f"wrfout_{d}_{p.anio}-{m + 1:02d}-01_*")))
     if 12 in p.meses:
-        out += sorted(glob.glob(str(s / f"{p.anio}-12" / f"wrfout_d02_{p.anio + 1}-01-01_*")))
+        out += sorted(glob.glob(str(s / f"{p.anio}-12" / f"wrfout_{d}_{p.anio + 1}-01-01_*")))
     return out

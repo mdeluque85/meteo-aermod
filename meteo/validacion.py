@@ -6,7 +6,7 @@ módulo ghcnh), que reemplazó a NOAA ISD y reúne los reportes horarios de aero
 Si el usuario carga un CSV propio (módulo propios), esas estaciones se suman a las oficiales.
 1. Busca las estaciones con datos del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
 2. Descarga las series y las lleva a valores horarios en hora estándar local.
-3. Extrae el WRF (d02) en la celda de cada estación y del proyecto.
+3. Extrae el WRF (d02, o d03 si está activo) en la celda de cada estación y del proyecto.
 4. Calcula sesgo, error absoluto, RMSE, IOA y r, y los compara con los criterios de desempeño
    para terreno simple y para terreno complejo o costero.
 """
@@ -230,6 +230,59 @@ def fuente_txt(est):
     return " y ".join(art.get(x, f"de {x}") for x in f) or "de NOAA GHCNh"
 
 
+CLASES_VV = [(0, 1, "< 1"), (1, 2, "1–2"), (2, 3, "2–3"), (3, 4, "3–4"), (4, 6, "4–6"), (6, 99, "> 6")]
+LU_NOM = {1: "Bosque perennifolio de aguja", 2: "Bosque perennifolio de hoja ancha", 3: "Bosque caducifolio de aguja",
+          4: "Bosque caducifolio de hoja ancha", 5: "Bosque mixto", 6: "Matorral cerrado", 7: "Matorral abierto", 8: "Sabana arbolada",
+          9: "Sabana", 10: "Pastizal", 11: "Humedal permanente", 12: "Cultivos", 13: "Urbano", 14: "Mosaico de cultivos y vegetación",
+          15: "Nieve y hielo", 16: "Suelo desnudo", 17: "Agua"}
+
+
+def celdas_estaciones(wrfout, est):
+    """Celda del modelo de cada estación: distancia al centro, altura del modelo, uso del suelo y rugosidad media (ZNT)."""
+    d = nc.Dataset(wrfout[0]); lat, lon = np.asarray(d["XLAT"][0]), np.asarray(d["XLONG"][0])
+    hgt = np.asarray(d["HGT"][0]); lu = np.asarray(d["LU_INDEX"][0]).astype(int)
+    znt = np.asarray(d["ZNT"][:]).mean(axis=0) if "ZNT" in d.variables else np.full(lat.shape, np.nan)
+    dx = float(d.DX) / 1000; d.close()
+    filas = []
+    for e in est:
+        j, i = np.unravel_index(np.argmin((lat - e["lat"]) ** 2 + (lon - e["lon"]) ** 2), lat.shape)
+        try: alt = float(e.get("altitud"))
+        except (TypeError, ValueError): alt = np.nan
+        c = int(lu[j, i])
+        filas.append(dict(estacion=e["codigo"], nombre=e["nombre"], resolucion_km=dx,
+                          dist_celda_km=round(_km(e["lat"], e["lon"], float(lat[j, i]), float(lon[j, i])), 2),
+                          altitud_estacion_m=alt, altura_celda_m=round(float(hgt[j, i]), 0),
+                          dif_altura_m=round(float(hgt[j, i]) - alt, 0) if not np.isnan(alt) else np.nan,
+                          uso_suelo_cat=c, uso_suelo=LU_NOM.get(c, f"Zona climática local {c - 50}" if c > 50 else str(c)),
+                          rugosidad_z0_m=round(float(znt[j, i]), 3)))
+    return pd.DataFrame(filas)
+
+
+def diagnostico_viento(pares):
+    """pares: {estacion: DataFrame con o (observada) y m (modelada) de velocidad, índice horario local}.
+    Devuelve sesgo por clase de viento observado, día/noche (día 06:00-17:59) y ciclo diurno medio."""
+    clases, dn, ciclo = [], [], []
+    for cod, j in pares.items():
+        for a, b, n in CLASES_VV:
+            x = j[(j.o >= a) & (j.o < b)]
+            clases.append(dict(estacion=cod, clase_obs_ms=n, n=len(x), obs=round(x.o.mean(), 2) if len(x) else np.nan,
+                               mod=round(x.m.mean(), 2) if len(x) else np.nan, sesgo=round((x.m - x.o).mean(), 2) if len(x) else np.nan))
+        h = j.index.hour
+        for n, msk in [("Día (06-18 h)", (h >= 6) & (h < 18)), ("Noche (18-06 h)", (h < 6) | (h >= 18))]:
+            x = j[msk]
+            dn.append(dict(estacion=cod, periodo=n, n=len(x), obs=round(x.o.mean(), 2), mod=round(x.m.mean(), 2),
+                           sesgo=round((x.m - x.o).mean(), 2), rmse=round(np.sqrt(((x.m - x.o) ** 2).mean()), 2)))
+        g = j.groupby(h)
+        ciclo.append(pd.DataFrame(dict(estacion=cod, hora=g.o.mean().index, obs=g.o.mean().round(2).values,
+                                       mod=g.m.mean().round(2).values, sesgo=(g.m.mean() - g.o.mean()).round(2).values)))
+    todas = pd.concat(pares.values()) if pares else pd.DataFrame(columns=["o", "m"])
+    for a, b, n in CLASES_VV:
+        x = todas[(todas.o >= a) & (todas.o < b)]
+        clases.append(dict(estacion="TODAS", clase_obs_ms=n, n=len(x), obs=round(x.o.mean(), 2) if len(x) else np.nan,
+                           mod=round(x.m.mean(), 2) if len(x) else np.nan, sesgo=round((x.m - x.o).mean(), 2) if len(x) else np.nan))
+    return pd.DataFrame(clases), pd.DataFrame(dn), (pd.concat(ciclo) if ciclo else pd.DataFrame())
+
+
 def validar(p, wrfout, salida, log, avance=lambda *a: None):
     est = buscar_estaciones(p, salida, log)
     puntos = {"PROYECTO": (p.lat, p.lon)} | {e["codigo"]: (e["lat"], e["lon"]) for e in est}
@@ -238,7 +291,7 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
     avance(0.5, "Series del WRF extraídas")
     mapa = {"temperatura": ("T", "T2"), "humedad": ("HR", "RH2"), "vel_viento": ("VV", "WS10"), "dir_viento": ("DV", "WD10")}
     COL_OBS = {"temperatura": "T", "humedad": "HR", "vel_viento": "VV", "dir_viento": "DV"}
-    obs, filas = {}, []
+    obs, filas, pares_vv = {}, [], {}
     for k, e in enumerate(est):
         if e.get("fuente", "IDEAM") == "IDEAM":
             for var in e["variables"]:
@@ -282,7 +335,12 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
                               terreno_simple=_cumple(cod, st, crit[0]) if crit else "—",
                               terreno_complejo=_cumple(cod, st, crit[1]) if crit else "—"))
             j.to_csv(f"{salida}/pares_{e['codigo']}_{cod}.csv")
+            if cod == "VV": pares_vv[e["codigo"]] = j[["o", "m"]]
     R = pd.DataFrame(filas)
+    try:
+        CE = celdas_estaciones(wrfout, est); CL, DN, CI = diagnostico_viento(pares_vv)
+    except Exception as ex:
+        _escribir(log, f"Diagnóstico del viento: {ex}"); CE = CL = DN = CI = pd.DataFrame()
     crit = pd.DataFrame([["Temperatura", "|sesgo| ≤ 0,5 °C; error abs ≤ 2 °C; IOA ≥ 0,8", "|sesgo| ≤ 2 °C; error abs ≤ 3,5 °C"],
                          ["Velocidad del viento", "|sesgo| ≤ 0,5 m/s; RMSE ≤ 2 m/s; IOA ≥ 0,6", "|sesgo| ≤ 1,5 m/s; RMSE ≤ 2,5 m/s"],
                          ["Dirección del viento", "|sesgo| ≤ 10°; error abs ≤ 30°", "|sesgo| ≤ 10°; error abs ≤ 55°"]],
@@ -292,6 +350,8 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
         (R if len(R) else pd.DataFrame(dict(nota=["Sin estaciones con datos suficientes en el radio"]))).to_excel(xw, "Estadisticos", index=False)
         crit.to_excel(xw, "Criterios", index=False)
         pd.DataFrame(est).to_excel(xw, "Estaciones", index=False)
+        for df, hoja in [(CE, "Celda_modelo"), (CL, "Sesgo_por_clase_viento"), (DN, "Sesgo_dia_noche"), (CI, "Ciclo_diurno_viento")]:
+            if len(df): df.to_excel(xw, hoja, index=False)
     json.dump(est, open(f"{salida}/estaciones_validacion.json", "w"), indent=1, ensure_ascii=False)
     avance(1.0, f"{len(R)} comparaciones")
     return R, est, W

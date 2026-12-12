@@ -12,7 +12,7 @@ AERMET_EXE = os.environ.get("AERMET_EXE", "/opt/meteo/bin/aermet")
 CDSAPI_RC = Path(os.environ.get("CDSAPI_RC", str(Path.home() / ".cdsapirc")))
 PLANTILLAS = Path(__file__).parent / "plantillas"
 
-# Dominios: d01 18 km (91 x 91) y d02 6 km (55 x 55) centrados en el proyecto
+# Dominios: d01 18 km (91 x 91), d02 6 km (55 x 55) y d03 opcional de 2 km (37 x 37 por defecto), centrados en el proyecto
 DOMINIO = dict(dx=18000, e_we=(91, 55), i_parent_start=37, ratio=3)
 
 ETAPAS = [
@@ -46,6 +46,9 @@ class Proyecto:
     campo_cobertura: str = ""      # campo con el código CORINE (N3)
     pbl: str = "ysu"               # capa límite: "ysu" (YSU) o "mynn" (MYNN 2.5)
     topo_wind: int = 0             # 1 = corrección del viento por relieve no resuelto (Jiménez y Dudhia, 2012); solo con YSU
+    topo_wind_dom: list = field(default_factory=list)   # topo_wind por dominio [d01, d02, d03]; vacío = topo_wind en todos
+    d03: bool = False              # tercer dominio de 2 km anidado en d02 (razón 3), centrado en el proyecto
+    d03_celdas: int = 37           # puntos de malla de d03 por lado (e_we = e_sn); (n - 1) múltiplo de 3
     meses: list = field(default_factory=lambda: list(range(1, 13)))   # meses a simular (prueba de configuración = un mes)
     obs_propias: str = ""          # CSV de datos horarios del usuario para validar (opcional)
     obs_hora: str = "local"        # hora del CSV propio: "local" (estándar del proyecto) o "utc"

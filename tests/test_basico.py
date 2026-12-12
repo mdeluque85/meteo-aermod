@@ -50,7 +50,7 @@ def test_prueba_configuracion():
     q = Proyecto("Prueba", 3.93, -73.73, 2025, id="q")
     assert len(wrf.periodos_proyecto(q)) == 12 and q.anio_completo and [x[3] for x in wrf.periodos_proyecto(q)][:11] == [0] * 11
     t = (wrf.PLANTILLAS / "namelist.input").read_text()
-    assert "__PBL__" in t and "__TOPO__" in t
+    assert "__PBL__" in t and "__TOPO1__" in t and "__TOPO2__" in t
 
 
 def test_region_latinoamerica():
@@ -103,3 +103,35 @@ def test_datos_propios(tmp_path):
     assert est[0]["variables"] == ["vel_viento", "dir_viento"] and est[0]["dist_km"] < 1
     h = propios.serie(f, est[0], 2025, -5, "utc")
     assert h.loc["2025-01-01 00:00", "VV"] == 1.5 and h.loc["2025-01-01 01:00", "DV"] == 100 and h["T"].isna().all()
+
+
+def test_d03_y_topo_por_dominio():
+    import datetime as dt
+    from meteo import wrf
+    from meteo.config import Proyecto
+    assert wrf.revisar_d03(37) is None and wrf.revisar_d03(38) and wrf.revisar_d03(136) and wrf.inicio_d03(37) == 22
+    p = Proyecto("L", 7.158, -73.288, 2025, id="l", d03=True, topo_wind_dom=[1, 0, 1])
+    assert wrf.n_dominios(p) == 3 and wrf.dominio_salida(p) == "d03" and wrf.topo_por_dominio(p) == [1, 0, 1]
+    w = wrf._wps_nml(p, "2025-09-30_00:00:00", "2025-10-03_00:00:00", "ERA5PL")
+    assert "max_dom          = 3" in w and "e_we              = 91, 55, 37," in w and "i_parent_start    = 1, 37, 22," in w
+    assert "fg_name         = 'ERA5PL','ERA5SFC'," in w
+    t = wrf._wrf_nml(p, dt.date(2025, 9, 30), dt.date(2025, 10, 3), 0)
+    for frag in ["max_dom                = 3", "dx                     = 18000, 6000, 2000,", "parent_time_step_ratio = 1, 3, 3,",
+                 "cu_physics         = 3, 3, 0,", "grid_fdda             = 1, 0, 0,", "topo_wind          = 1, 0, 1,",
+                 "nested         = .false., .true., .true.,", "time_step              = 90,"]:
+        assert frag in t, frag
+    q = Proyecto("L", 7.158, -73.288, 2025, id="l", topo_wind=1)
+    t2 = wrf._wrf_nml(q, dt.date(2025, 9, 30), dt.date(2025, 10, 3), 0)
+    assert "max_dom                = 2" in t2 and "topo_wind          = 1,     1," in t2 and wrf.dominio_salida(q) == "d02"
+    assert wrf.topo_por_dominio(Proyecto("L", 7.158, -73.288, 2025, id="l", topo_wind=1, pbl="mynn")) == [0, 0]
+
+
+def test_diagnostico_viento():
+    import pandas as pd
+    from meteo import validacion as V
+    idx = pd.date_range("2025-10-01", periods=48, freq="1h")
+    j = pd.DataFrame(dict(o=[0.5, 1.5, 2.5, 3.5, 5.0, 7.0] * 8, m=[1.5, 2.0, 3.0, 4.0, 5.5, 6.0] * 8), index=idx)
+    cl, dn, ci = V.diagnostico_viento({"X": j})
+    x = cl[(cl.estacion == "X") & (cl.clase_obs_ms == "< 1")].iloc[0]
+    assert x.n == 8 and x.sesgo == 1.0 and cl[(cl.estacion == "X") & (cl.clase_obs_ms == "> 6")].iloc[0].sesgo == -1.0
+    assert set(dn.periodo) == {"Día (06-18 h)", "Noche (18-06 h)"} and dn.n.sum() == 48 and len(ci) == 24

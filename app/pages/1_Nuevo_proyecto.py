@@ -74,11 +74,27 @@ if validar:
                 st.error(f"No se pudo leer el archivo: {ex}"); obs_arch = None
 
 with st.expander("Opciones avanzadas del modelo WRF (pruebas de configuración)"):
-    st.caption("Para comparar configuraciones contra las estaciones antes de correr el año completo. Por defecto: YSU, sin corrección de relieve, 12 meses.")
+    st.caption("Para comparar configuraciones contra las estaciones antes de correr el año completo. Por defecto: YSU, dos dominios (18/6 km), sin corrección de relieve, 12 meses.")
     a1, a2 = st.columns(2)
     pbl = a1.radio("Capa límite planetaria", ["YSU (por defecto)", "MYNN 2.5"], help="MYNN suele representar mejor los vientos débiles nocturnos.")
-    topo = a2.checkbox("Corrección del viento por relieve (topo_wind, Jiménez y Dudhia)", value=False, disabled=pbl.startswith("MYNN"),
-                       help="Reduce la sobreestimación del viento en llanuras y valles. Solo funciona con YSU.")
+    d03 = a2.checkbox("Tercer dominio d03 de 2 km (anidado en d02, centrado en el proyecto)", value=False,
+                      help="Resuelve mejor el relieve en terreno complejo; la corrida tarda varias veces más. "
+                           "Sin cúmulos ni nudging en d03; MMIF y la validación leen d03.")
+    d03_n = 37
+    if d03:
+        from meteo.wrf import revisar_d03
+        d03_n = int(a2.number_input("Puntos de d03 por lado (e_we = e_sn)", 13, 133, 37, step=3,
+                                    help="(n − 1) debe ser múltiplo de 3; 37 puntos = 72 km de lado."))
+        err = revisar_d03(d03_n)
+        if err: a2.error(err)
+        else: a2.caption(f"d03: {d03_n} × {d03_n} puntos, {2 * (d03_n - 1)} km de lado.")
+    st.markdown("**Corrección del viento por relieve no resuelto** (topo_wind, Jiménez y Dudhia, 2012)" +
+                (" — solo funciona con YSU" if pbl.startswith("MYNN") else ""))
+    t1, t2, t3 = st.columns(3)
+    tw = [t1.checkbox("en d01 (18 km)", False, disabled=pbl.startswith("MYNN")),
+          t2.checkbox("en d02 (6 km)", False, disabled=pbl.startswith("MYNN")),
+          t3.checkbox("en d03 (2 km)", False, disabled=pbl.startswith("MYNN") or not d03)]
+    topo = any(tw)
     MESES_N = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
     sel = st.multiselect("Meses a simular", MESES_N, default=MESES_N, help="Para una prueba rápida, deje solo un mes (por ejemplo enero).")
     meses = [MESES_N.index(m) + 1 for m in sel] or list(range(1, 13))
@@ -109,11 +125,12 @@ if arch:
 st.divider()
 if not CDSAPI_RC.exists():
     st.warning("Antes de correr guarda tu clave de Copernicus en **Configuración**.")
-puede = bool(nombre.strip()) and dentro and CDSAPI_RC.exists()
+puede = bool(nombre.strip()) and dentro and CDSAPI_RC.exists() and not (d03 and revisar_d03(d03_n))
 if st.button("▶  Correr", type="primary", disabled=not puede, use_container_width=True):
     p = Proyecto(nombre=nombre.strip(), lat=float(lat), lon=float(lon), anio=int(anio), nucleos=int(nucleos),
                  validar=bool(validar), radio_km=float(radio), pbl="mynn" if pbl.startswith("MYNN") else "ysu",
                  topo_wind=int(bool(topo) and not pbl.startswith("MYNN")), meses=meses,
+                 topo_wind_dom=[int(x and not pbl.startswith("MYNN")) for x in tw[:3 if d03 else 2]], d03=bool(d03), d03_celdas=int(d03_n),
                  pais=reg["pais"], tz=reg["tz"], utc=reg["utc"], epsg=reg["epsg"])
     p.id = nuevo_id(p.nombre, p.anio); p.carpeta.mkdir(parents=True)
     if arch:

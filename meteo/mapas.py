@@ -6,8 +6,8 @@ municipios o estados alrededor del proyecto) y franja inferior con tres cajas: t
 generales y convenciones temáticas.
 
 Mapas del proyecto:
-  mapa_punto_wrf.png     punto de extracción y celda de 6 km del dominio d02
-  mapa_dominios_wrf.png  dominios d01 (18 km) y d02 (6 km)
+  mapa_punto_wrf.png     punto de extracción y celda del dominio de salida (d02 de 6 km o d03 de 2 km)
+  mapa_dominios_wrf.png  dominios d01 (18 km), d02 (6 km) y d03 (2 km, opcional)
   mapa_coberturas.png    coberturas usadas en los parámetros de superficie (1 km y 10 x 10 km, 12 sectores)
   mapa_estaciones.png    estaciones (IDEAM, NOAA GHCNh o datos propios) usadas en la validación
 """
@@ -291,17 +291,18 @@ def mapa_punto_wrf(p, geo_em_d02, salida):
         ax.plot(pc.x, pc.y, "o", ms=8, mfc="#ffd54f", mec="k", zorder=9)
         ax.annotate(f"Centro de la celda WRF\n{m['lat'][j, i]:.3f}° N – {abs(m['lon'][j, i]):.3f}° W".replace(".", ","), (pc.x, pc.y),
                     xytext=(7, 7), textcoords="offset points", fontsize=7.5, color="w", fontweight="bold", zorder=9, path_effects=HALO)
-    plancha(d, [(Line2D([], [], ls="", marker="o", ms=8, mfc="#ffd54f", mec="k"), "Centro de la celda WRF (dominio d02)"),
+    plancha(d, [(Line2D([], [], ls="", marker="o", ms=8, mfc="#ffd54f", mec="k"), f"Centro de la celda WRF (dominio de {m['dx'] / 1000:.0f} km)"),
                 (Patch(fc="none", ec="#ffd54f", ls="--", lw=1.6), f"Celda WRF de {m['dx'] / 1000:.0f} km")],
             salida, e, p.lat, p.lon, titulo="Ubicación del punto de extracción del modelo WRF")
 
 
-def mapa_dominios(p, geo_em_d01, geo_em_d02, salida):
+def mapa_dominios(p, geos, salida):
     _usar(p)
     from pyproj import Transformer
     t = Transformer.from_crs(4326, CRS, always_xy=True)
     marcos = []
-    for f in (geo_em_d01, geo_em_d02):
+    nombres = [f"d0{k + 1}" for k in range(len(geos))]
+    for f in geos:
         m = _malla(f); cl, cn = m["clat"], m["clon"]
         borde_lon = np.r_[cn[0, :], cn[:, -1], cn[-1, ::-1], cn[::-1, 0]]
         borde_lat = np.r_[cl[0, :], cl[:, -1], cl[-1, ::-1], cl[::-1, 0]]
@@ -309,15 +310,15 @@ def mapa_dominios(p, geo_em_d01, geo_em_d02, salida):
     xs = [x for x, _ in marcos[0][0]]; ys = [y for _, y in marcos[0][0]]
     pad = (max(xs) - min(xs)) * .04
     e = (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
-    col = ["#ffd54f", "#00e5ff"]
+    col = ["#ffd54f", "#00e5ff", "#ff6e40"]
     def d(ax):
         (_capa("departamentos.gpkg") if PAIS == "COL" else _capa("latam_estados.gpkg")).to_crs(CRS).boundary.plot(ax=ax, color=C_MPIO, lw=.6, alpha=.8, zorder=2)
-        for (pol, dx, sh), c, n in zip(marcos, col, ["d01", "d02"]):
+        for (pol, dx, sh), c, n in zip(marcos, col, nombres):
             ax.add_patch(Polygon(pol, fc="none", ec=c, lw=2, zorder=8))
             x0 = min(x for x, _ in pol); y1 = max(y for _, y in pol)
             ax.text(x0, y1, f" {n} ", fontsize=9, color=c, fontweight="bold", va="top", ha="left", zorder=9, path_effects=HALO)
     tem = [(Patch(fc="none", ec=c, lw=2), f"Dominio {n}: {dx / 1000:.0f} km ({sh[1] + 1} × {sh[0] + 1} puntos de malla)")
-           for (pol, dx, sh), c, n in zip(marcos, col, ["d01", "d02"])]
+           for (pol, dx, sh), c, n in zip(marcos, col, nombres)]
     plancha(d, tem, salida, e, p.lat, p.lon, titulo="Dominios de modelación del modelo WRF", municipios=False,
             generales=[(Line2D([], [], color="#8a8a8a", lw=1.2), "Límite departamental")])
 
