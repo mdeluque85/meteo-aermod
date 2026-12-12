@@ -237,11 +237,28 @@ LU_NOM = {1: "Bosque perennifolio de aguja", 2: "Bosque perennifolio de hoja anc
           15: "Nieve y hielo", 16: "Suelo desnudo", 17: "Agua"}
 
 
+def _z0_tabla(tbl="/opt/meteo/WRF/run/LANDUSE.TBL", tabla="MODIFIED_IGBP_MODIS_NOAH"):
+    """Rugosidad (m) por categoría de uso del suelo según LANDUSE.TBL de WRF (estación de verano), si no está ZNT en el wrfout."""
+    try:
+        L = Path(tbl).read_text(errors="ignore").splitlines()
+        k = next(i for i, l in enumerate(L) if l.strip() == tabla)
+        n = int(L[k + 1].split(",")[0]); k = next(i for i in range(k, k + 5) if L[i].strip().upper() == "SUMMER")
+        z = {}
+        for l in L[k + 1:k + 1 + n]:
+            v = [x.strip() for x in l.split(",")]
+            z[int(v[0])] = float(v[4]) / 100
+        return z
+    except Exception:
+        return {}
+
+
 def celdas_estaciones(wrfout, est):
-    """Celda del modelo de cada estación: distancia al centro, altura del modelo, uso del suelo y rugosidad media (ZNT)."""
+    """Celda del modelo de cada estación: distancia al centro, altura del modelo, uso del suelo y rugosidad media
+    (ZNT del wrfout o, si no se guardó, la de LANDUSE.TBL para esa categoría; las zonas climáticas locales usan la urbana)."""
     d = nc.Dataset(wrfout[0]); lat, lon = np.asarray(d["XLAT"][0]), np.asarray(d["XLONG"][0])
     hgt = np.asarray(d["HGT"][0]); lu = np.asarray(d["LU_INDEX"][0]).astype(int)
-    znt = np.asarray(d["ZNT"][:]).mean(axis=0) if "ZNT" in d.variables else np.full(lat.shape, np.nan)
+    znt = np.asarray(d["ZNT"][:]).mean(axis=0) if "ZNT" in d.variables else None
+    z0t = {} if znt is not None else _z0_tabla()
     dx = float(d.DX) / 1000; d.close()
     filas = []
     for e in est:
@@ -254,7 +271,8 @@ def celdas_estaciones(wrfout, est):
                           altitud_estacion_m=alt, altura_celda_m=round(float(hgt[j, i]), 0),
                           dif_altura_m=round(float(hgt[j, i]) - alt, 0) if not np.isnan(alt) else np.nan,
                           uso_suelo_cat=c, uso_suelo=LU_NOM.get(c, f"Zona climática local {c - 50}" if c > 50 else str(c)),
-                          rugosidad_z0_m=round(float(znt[j, i]), 3)))
+                          rugosidad_z0_m=round(float(znt[j, i]), 3) if znt is not None else z0t.get(13 if c > 50 else c, np.nan),
+                          fuente_z0="ZNT del wrfout" if znt is not None else "LANDUSE.TBL (verano)"))
     return pd.DataFrame(filas)
 
 
