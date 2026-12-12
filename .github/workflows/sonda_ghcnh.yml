@@ -6,35 +6,45 @@ jobs:
   sonda:
     runs-on: ubuntu-24.04
     steps:
-      - name: Probar GHCNh y estado de ISD
+      - run: pip install pandas pyarrow requests
+      - name: Comparar GHCNh e ISD
         run: |
-          B=https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly
-          for u in $B/doc/ghcnh-station-list.txt $B/doc/ghcnh-station-list.csv $B/doc/ $B/access/ $B/access/by-year/2025/psv/ ; do
-            echo "== $u"; curl -sL -m 120 -o o.txt -w "%{http_code} %{size_download}\n" "$u"; head -c 800 o.txt; echo; done
-          echo "== estaciones Lima/Bogota/Lebrija/Santiago/BsAs/Sao Paulo/Ciudad de Mexico"
-          curl -sL -m 300 -o st.txt $B/doc/ghcnh-station-list.txt; wc -l st.txt
-          grep -i -E "LIMA|CALLAO|EL DORADO|BOGOTA|BUCARAMANGA|PALONEGRO|VILLAVICENCIO|PUDAHUEL|AEROPARQUE|CONGONHAS|MEXICO CITY|BENITO" st.txt | head -30
-          for id in $(grep -i -E "JORGE CHAVEZ|CALLAO|EL DORADO|PALONEGRO|VANGUARDIA|PUDAHUEL|AEROPARQUE|MARISCAL SUCRE|TOCUMEN" st.txt | awk '{print $1}' | head -9); do
-            for y in 2024 2025 2026; do
-              u=$B/access/by-year/$y/psv/GHCNh_${id}_$y.psv
-              c=$(curl -sL -m 120 -o d.psv -w "%{http_code}" "$u"); n=$(wc -l < d.psv)
-              echo "## $id $y http=$c lineas=$n ultima=$(tail -1 d.psv | cut -d'|' -f1-8)"
-            done
-          done
-          echo "== cabecera y muestra"; head -3 d.psv | cut -c1-1500
           python3 - <<'PY'
-          import pandas as pd
-          d=pd.read_csv("d.psv",sep="|",low_memory=False)
-          print(list(d.columns))
-          for v in ["temperature","wind_speed","wind_direction","relative_humidity"]:
-              print(v, d[v].describe().round(2).to_dict())
-              for s in ["_Quality_Code","_Measurement_Code","_Source_Code"]:
+          import pandas as pd, requests, io, math
+          B="https://www.ncei.noaa.gov/oa/global-historical-climatology-network/hourly"
+          st=pd.read_csv(B+"/doc/ghcnh-station-list.csv",dtype=str)
+          st["LATITUDE"]=st.LATITUDE.astype(float); st["LONGITUDE"]=st.LONGITUDE.astype(float)
+          def cerca(lat,lon,r):
+              d=6371*2*((((st.LATITUDE-lat).apply(math.radians)/2).apply(math.sin)**2+math.cos(math.radians(lat))*st.LATITUDE.apply(math.radians).apply(math.cos)*(((st.LONGITUDE-lon).apply(math.radians)/2).apply(math.sin)**2))**0.5).apply(math.asin)
+              s=st.assign(km=d.round(1)); return s[s.km<=r].sort_values("km")
+          sitios={"Lima":(-12.05,-77.04),"Bogota":(4.70,-74.14),"Lebrija":(7.158,-73.288),"Orotoy":(3.933,-73.733),"Santiago":(-33.45,-70.66),"BsAs":(-34.6,-58.4),"SaoPaulo":(-23.55,-46.63),"CDMX":(19.43,-99.13),"SantoTomas":(10.76,-74.75)}
+          ultimo=None
+          for k,(la,lo) in sitios.items():
+              c=cerca(la,lo,60)
+              print(f"\n### {k}: {len(c)} estaciones GHCNh a <60 km")
+              for _,e in c.head(8).iterrows():
+                  out=[]
+                  for y in (2024,2025):
+                      r=requests.get(f"{B}/access/by-year/{y}/psv/GHCNh_{e.GHCN_ID}_{y}.psv",timeout=120)
+                      if r.status_code!=200: out.append(f"{y}:—"); continue
+                      d=pd.read_csv(io.StringIO(r.text),sep="|",low_memory=False)
+                      h=pd.to_datetime(d.DATE).dt.floor("h").nunique()
+                      t=pd.to_numeric(d.temperature,errors="coerce").notna().sum(); w=pd.to_numeric(d.wind_speed,errors="coerce").notna().sum()
+                      out.append(f"{y}: filas {len(d)} horas {h} T {t} WS {w}")
+                      if ultimo is None and h>8000: ultimo=d
+                  print(f"  {e.GHCN_ID} {e.NAME[:28]:28s} {e.km:5.1f} km WMO {e.WMO_ID} ICAO {e.ICAO} | "+" | ".join(out))
+          d=ultimo; print("\nCOLUMNAS", list(d.columns)[:80])
+          for v in ["temperature","wind_speed","wind_direction","relative_humidity","dew_point_temperature"]:
+              print(v, pd.to_numeric(d[v],errors="coerce").describe().round(2).to_dict())
+              for s in ["_Quality_Code","_Measurement_Code","_Report_Type","_Source_Code"]:
                   c=v+s
-                  if c in d: print("  ",c, d[c].astype(str).value_counts().head(8).to_dict())
+                  if c in d: print("  ",c, d[c].astype(str).value_counts().head(10).to_dict())
+          print(d[["DATE","temperature","wind_speed","wind_direction","relative_humidity"]].head(12).to_string())
+          print("minutos", pd.to_datetime(d.DATE).dt.minute.value_counts().head(5).to_dict())
           PY
-          echo "== ISD en NCEI y copia AWS"
-          curl -sL -m 60 -o i.txt -w "%{http_code} %{size_download}\n" https://www.ncei.noaa.gov/data/global-hourly/access/2025/84628099999.csv; head -c 300 i.txt; echo
-          for y in 2025 2026; do curl -s -m 60 "https://noaa-global-hourly-pds.s3.amazonaws.com/?list-type=2&prefix=$y/846&max-keys=3" | head -c 900; echo; done
-          curl -s -m 60 "https://noaa-global-hourly-pds.s3.amazonaws.com/2025/84628099999.csv" | tail -2 | cut -c1-80
-          echo "== GHCNh en AWS?"
-          for bk in noaa-ghcnh-pds noaa-ghcn-hourly-pds noaa-ghcnh; do echo $bk; curl -s -m 60 "https://$bk.s3.amazonaws.com/?list-type=2&max-keys=5" | head -c 700; echo; done
+          echo "== ISD: NCEI y AWS (fecha de ultima modificacion)"
+          curl -sI -m 60 https://www.ncei.noaa.gov/data/global-hourly/access/2025/80222099999.csv | head -3
+          curl -sI -m 60 https://noaa-global-hourly-pds.s3.amazonaws.com/2025/80222099999.csv | grep -i -E "HTTP|last-modified|content-length"
+          curl -sI -m 60 https://noaa-global-hourly-pds.s3.amazonaws.com/2026/80222099999.csv | grep -i -E "HTTP|last-modified|content-length"
+          curl -s -m 60 https://noaa-global-hourly-pds.s3.amazonaws.com/2026/80222099999.csv | tail -1 | cut -c1-60
+          curl -sI -m 60 https://www.ncei.noaa.gov/pub/data/noaa/isd-history.csv | grep -i -E "HTTP|last-modified"
