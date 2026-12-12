@@ -75,17 +75,6 @@ def test_proyeccion_y_temporadas():
     assert "map_proj  = 'lambert'" in t and "__" not in t
 
 
-def test_isd_lectura():
-    from meteo import isd
-    csv = (b'"STATION","DATE","SOURCE","LATITUDE","LONGITUDE","ELEVATION","NAME","REPORT_TYPE","CALL_SIGN","QUALITY_CONTROL","WND","CIG","VIS","TMP","DEW"\n'
-           b'"84628099999","2025-01-01T05:00:00","4","-12.0","-77.1","13","LIMA","FM-15","SPJC","V020","180,1,N,0041,1","x","x","+0215,1","+0180,1"\n'
-           b'"84628099999","2025-01-01T05:20:00","4","-12.0","-77.1","13","LIMA","FM-16","SPJC","V020","200,1,N,0080,1","x","x","+0300,1","+0180,1"\n'
-           b'"84628099999","2025-01-01T06:00:00","4","-12.0","-77.1","13","LIMA","FM-15","SPJC","V020","999,9,C,0000,1","x","x","+9999,9","+0180,1"\n')
-    h = isd.leer(csv, -5)
-    assert h.loc["2025-01-01 00:00", "T"] == 21.5 and h.loc["2025-01-01 00:00", "VV"] == 4.1 and h.loc["2025-01-01 00:00", "DV"] == 180
-    assert h.loc["2025-01-01 01:00", "VV"] == 0.0 and h["T"].isna().sum() == 1
-
-
 def test_ghcnh_lectura_y_listado():
     from meteo import ghcnh
     cab = ("STATION|Station_name|DATE|Year|Month|Day|Hour|Minute|LATITUDE|LONGITUDE|ELEVATION|temperature|temperature_Measurement_Code|"
@@ -106,23 +95,6 @@ def test_ghcnh_lectura_y_listado():
     assert ghcnh.con_archivo(2025, ["CO"], lambda u: xml) == {"COI0000SKBG": 4000000, "COU084027-1": 900}
 
 
-def test_inmet_lectura(tmp_path):
-    import zipfile
-    from meteo import inmet
-    csv = ("REGIAO:;SE\nUF:;SP\nESTACAO:;SAO PAULO - MIRANTE\nCODIGO (WMO):;A701\nLATITUDE:;-23,49638888\nLONGITUDE:;-46,62\n"
-           "ALTITUDE:;785,16\nDATA DE FUNDACAO:;25/07/06\n"
-           "Data;Hora UTC;PRECIPITAÇÃO TOTAL, HORÁRIO (mm);TEMPERATURA DO AR - BULBO SECO, HORARIA (°C);"
-           "UMIDADE RELATIVA DO AR, HORARIA (%);VENTO, DIREÇÃO HORARIA (gr) (° (gr));VENTO, RAJADA MAXIMA (m/s);VENTO, VELOCIDADE HORARIA (m/s);\n"
-           "2025/01/01;0300 UTC;0;22,4;81;140;3,1;1,2;\n2025/01/01;0400 UTC;0;-9999;80;150;2,8;0;\n")
-    z = tmp_path / "inmet_2025.zip"
-    with zipfile.ZipFile(z, "w") as zf: zf.writestr("2025/INMET_SE_SP_A701_SAO PAULO - MIRANTE_01-01-2025_A_31-12-2025.CSV", csv.encode("latin-1"))
-    est = inmet.estaciones(-23.55, -46.63, 2025, 30, z)
-    assert len(est) == 1 and est[0]["codigo"] == "A701" and est[0]["dist_km"] < 10
-    h = inmet.serie(est[0], 2025, -3, z)
-    assert h.loc["2025-01-01 00:00", "T"] == 22.4 and h.loc["2025-01-01 00:00", "DV"] == 140
-    assert h["T"].isna().loc["2025-01-01 01:00"] and h.loc["2025-01-01 01:00", "VV"] == 0 and h["DV"].isna().loc["2025-01-01 01:00"]
-
-
 def test_datos_propios(tmp_path):
     from meteo import propios
     f = tmp_path / "obs.csv"
@@ -131,45 +103,3 @@ def test_datos_propios(tmp_path):
     assert est[0]["variables"] == ["vel_viento", "dir_viento"] and est[0]["dist_km"] < 1
     h = propios.serie(f, est[0], 2025, -5, "utc")
     assert h.loc["2025-01-01 00:00", "VV"] == 1.5 and h.loc["2025-01-01 01:00", "DV"] == 100 and h["T"].isna().all()
-
-
-def test_dmc_lectura():
-    from meteo import dmc
-    reg = [{"momento": "2025-01-01 04:00:00", "temperatura": "18.0 °C", "humedadRelativa": "70 %",
-            "fuerzaDelVientoPromedio10Minutos": "10.0 kt", "direccionDelVientoPromedio10Minutos": "200 °"},
-           {"momento": "2025-01-01 04:15:00", "temperatura": "19.0 °C", "humedadRelativa": "72 %",
-            "fuerzaDelVientoPromedio10Minutos": "6.0 kt", "direccionDelVientoPromedio10Minutos": "220 °"},
-           {"momento": "2025-01-01 05:00:00", "temperatura": None, "humedadRelativa": "75 %",
-            "fuerzaDelVientoPromedio10Minutos": "0.0 kt", "direccionDelVientoPromedio10Minutos": "0 °"}]
-    h = dmc.leer(reg, -4)
-    assert h.loc["2025-01-01 00:00", "T"] == 18.5 and abs(h.loc["2025-01-01 00:00", "VV"] - 8 * dmc.KT) < 1e-9
-    assert h.loc["2025-01-01 00:00", "DV"] == 200 and h["DV"].isna().loc["2025-01-01 01:00"] and h["T"].isna().loc["2025-01-01 01:00"]
-
-
-def test_dmc_credenciales_sin_token_en_errores(tmp_path):
-    from meteo import dmc
-    dmc.guardar_credenciales(tmp_path, "a@b.cl", "SECRETO123")
-    assert dmc.credenciales(tmp_path)["token"] == "SECRETO123"
-    def falla(u): raise RuntimeError(f"No se pudo consultar {u}")
-    try:
-        dmc.estaciones(-33.4, -70.6, 50, falla, dmc.credenciales(tmp_path))
-    except RuntimeError as ex:
-        assert "SECRETO123" not in str(ex) and "a@b.cl" not in str(ex)
-
-
-def test_smn_lectura(tmp_path):
-    from meteo import smn
-    (tmp_path / "smn_estaciones.txt").write_text(
-        "NOMBRE                         PROVINCIA                              LATITUD          LONGITUD       ALTURA  NRO   NroOACI\n"
-        "                                                                    [gr]    [min]    [gr]    [min]       [m]\n"
-        "AEROPARQUE AERO                CAPITAL FEDERAL                      -34      33       -58      25          6  87582 SABE\n",
-        encoding="latin-1")
-    est = smn.estaciones(-34.6, -58.38, 30, None, tmp_path)
-    assert est[0]["codigo"] == "87582" and est[0]["dist_km"] < 10
-    txt = ("FECHA     HORA  TEMP   HUM   PNM    DD    FF     NOMBRE\n         [HOA]  [ºC]   [%]  [hPa]  [gr] [km/hr]\n"
-           "15012025     0  25.3   72  1009.7  100   36     AEROPARQUE AERO\n"
-           "15012025     1  25.3   76            0    0     AEROPARQUE AERO\n")
-    d = smn.leer_dia(txt)
-    h = smn.serie(est[0], d, 2025, -3)
-    assert h.loc["2025-01-15 00:00", "T"] == 25.3 and h.loc["2025-01-15 00:00", "VV"] == 10 and h.loc["2025-01-15 00:00", "DV"] == 100
-    assert h.loc["2025-01-15 01:00", "VV"] == 0 and h["DV"].isna().loc["2025-01-15 01:00"] and h["HR"].loc["2025-01-15 01:00"] == 76

@@ -41,7 +41,7 @@ class Proyecto:
     anio: int
     nucleos: int = 4
     validar: bool = True
-    radio_km: float = 60.0
+    radio_km: float = 100.0
     cobertura: str = ""            # ruta del archivo de coberturas CORINE (opcional)
     campo_cobertura: str = ""      # campo con el código CORINE (N3)
     pbl: str = "ysu"               # capa límite: "ysu" (YSU) o "mynn" (MYNN 2.5)

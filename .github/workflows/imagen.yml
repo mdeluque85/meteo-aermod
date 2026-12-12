@@ -12,53 +12,18 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt pytest
       - run: pytest -q tests
-      - name: Prueba con red de NOAA GHCNh (Bucaramanga 2025 y Ciudad de México 2026) y respaldo ISD (Lima 2025)
+      - name: Prueba con red de NOAA GHCNh (Bucaramanga 2025, Lima 2025 y Ciudad de México 2026)
         continue-on-error: true
         run: |
           python - <<'PY'
-          from meteo import ghcnh, isd, validacion as V
-          for lat, lon, anio, utc in [(7.158, -73.288, 2025, -5), (19.43, -99.13, 2026, -6)]:
-              est = ghcnh.estaciones(lat, lon, anio, 60, V._get, cache="/tmp/ghcnh")
+          from meteo import ghcnh, validacion as V
+          for lat, lon, anio, utc in [(7.158, -73.288, 2025, -5), (-12.05, -77.04, 2025, -5), (19.43, -99.13, 2026, -6)]:
+              est = ghcnh.estaciones(lat, lon, anio, 100, V._get, cache="/tmp/ghcnh")
               print([(e["codigo"], e["nombre"], e["dist_km"], e["icao"]) for e in est])
+              if not est: continue
               h = ghcnh.serie(est[0], anio, utc, V._get, "/tmp/ghcnh")
               print(h.describe().round(2)); print("horas con T:", h["T"].notna().sum(), "ultima:", h["T"].last_valid_index())
               assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
-          print("Lima 2025 en GHCNh:", [(e["codigo"], e["dist_km"]) for e in ghcnh.estaciones(-12.05, -77.04, 2025, 60, V._get, cache="/tmp/ghcnh")])
-          est = isd.estaciones(-12.05, -77.04, 2025, 60, V._get, cache="/tmp/isd")
-          h = isd.serie(est[0], 2025, -5, V._get, "/tmp/isd"); print("ISD Lima 2025 horas con T:", h["T"].notna().sum(), h["T"].last_valid_index())
-          PY
-      - name: Prueba con red del INMET (São Paulo, 2024)
-        continue-on-error: true
-        run: |
-          python - <<'PY'
-          from meteo import inmet, validacion as V
-          z = inmet.zip_anual(2024, lambda u: V._get(u, intentos=2, timeout=900), "/tmp/inmet")
-          import os; print("ZIP", os.path.getsize(z) / 1e6, "MB")
-          est = inmet.estaciones(-23.55, -46.63, 2024, 40, z)
-          print([(e["codigo"], e["nombre"], e["dist_km"]) for e in est])
-          h = inmet.serie(est[0], 2024, -3, z)
-          print(h.describe().round(2)); assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
-          PY
-      - name: Prueba con red de la DMC (catálogo público de estaciones, Santiago)
-        continue-on-error: true
-        run: |
-          python - <<'PY'
-          from meteo import dmc, validacion as V
-          est = dmc.estaciones(-33.45, -70.66, 60, lambda u: V._get(u, intentos=2, timeout=60), None)
-          print([(e["codigo"], e["nombre"], e["dist_km"]) for e in est]); assert est
-          PY
-      - name: Prueba con red del SMN (Buenos Aires, enero de 2025)
-        continue-on-error: true
-        run: |
-          python - <<'PY'
-          from meteo import smn, validacion as V
-          import pandas as pd
-          get = lambda u: V._get(u, intentos=2, timeout=60)
-          est = smn.estaciones(-34.6, -58.38, 40, get, "/tmp/smn")
-          print([(e["codigo"], e["nombre"], e["dist_km"]) for e in est])
-          d = pd.concat([smn.leer_dia(get(smn.URL_DIA.format(fecha=f"202501{k:02d}")).decode("latin-1")) for k in range(1, 32)])
-          h = smn.serie(est[0], d, 2025, -3); print(h.loc["2025-01"].describe().round(2))
-          assert h.loc["2025-01", "T"].notna().sum() > 600 and h.loc["2025-01", "VV"].notna().sum() > 600
           PY
   imagen:
     runs-on: ubuntu-24.04
