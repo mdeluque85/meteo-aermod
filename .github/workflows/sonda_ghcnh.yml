@@ -10,7 +10,7 @@ jobs:
       - name: Cobertura
         run: |
           B=https://www.ncei.noaa.gov/oa/global-historical-climatology-network
-          echo "== listado S3"; curl -s -m 60 "$B/?list-type=2&prefix=hourly/access/by-year/2025/psv/GHCNh_PE&max-keys=50" | head -c 3000; echo
+          true
           python3 - <<'PY'
           import pandas as pd, requests, io, re
           B="https://www.ncei.noaa.gov/oa/global-historical-climatology-network"
@@ -26,7 +26,7 @@ jobs:
               return ks
           for y in (2024,2025,2026):
               k=listar(f"hourly/access/by-year/{y}/psv/")
-              ids=[re.search(r"GHCNh_(\w+?)_\d{4}",x).group(1) for x in k if "GHCNh_" in x]
+              ids=[re.search(r"GHCNh_(.+?)_\d{4}\.psv",x).group(1) for x in k if x.endswith(".psv")]
               s=pd.Series([i[:2] for i in ids]).value_counts()
               lat=["CO","PE","CI","AR","BR","MX","EC","BL","VE","PM","CS","GT","HO","NU","ES","DR","CU","PA","UY"]
               print(y, "total", len(ids), {c:int(s.get(c,0)) for c in lat})
