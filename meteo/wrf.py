@@ -183,10 +183,18 @@ def periodos_era5(anio, meses=None):
     return per
 
 
+def caja_era5(p):
+    """Recorte de ERA5 [N, O, S, E] que cubre d01 (91 x 18 km = 1620 km) con margen. ±10° basta en el trópico; en latitudes
+    medias (proyección Lambert) el dominio abarca más grados de longitud: a 36° S llega a ±10,3°, así que se amplía."""
+    import math
+    medio_lon = max(10, round(8.4 / math.cos(math.radians(min(abs(p.lat) + 7.5, 80))) + 0.5))
+    return [round(p.lat + 10), round(p.lon - medio_lon), round(p.lat - 10), round(p.lon + medio_lon)], medio_lon
+
+
 def carpeta_era5(p):
     # la descarga se comparte entre proyectos cercanos del mismo año (recorte redondeado)
-    n, w = round(p.lat + 10), round(p.lon - 10)
-    return DATOS / "era5" / f"{p.anio}_N{n}_W{abs(w)}"
+    (n, w, _, _), m = caja_era5(p)
+    return DATOS / "era5" / (f"{p.anio}_N{n}_W{abs(w)}" + (f"_L{m}" if m != 10 else ""))
 
 
 def descargar_era5(p, log, avance):
@@ -196,7 +204,7 @@ def descargar_era5(p, log, avance):
     os.environ["CDSAPI_RC"] = str(CDSAPI_RC)
     d = carpeta_era5(p); d.mkdir(parents=True, exist_ok=True)
     if not list(d.glob("*")): espacio(d, 30 if len(p.meses) > 3 else 10, "la descarga de ERA5 (unos 25 GB por año completo)")
-    area = [round(p.lat + 10), round(p.lon - 10), round(p.lat - 10), round(p.lon + 10)]   # N, W, S, E
+    area = caja_era5(p)[0]   # N, W, S, E
     c = cdsapi.Client(quiet=True)
     per = periodos_era5(p.anio, p.meses); tareas = [(a, m, ds, t) for a, m, ds in per for t in ("pl", "sfc")]
     for k, (a, m, dias, tipo) in enumerate(tareas):

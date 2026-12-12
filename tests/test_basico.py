@@ -137,3 +137,14 @@ def test_diagnostico_viento():
     x = cl[(cl.estacion == "X") & (cl.clase_obs_ms == "< 1")].iloc[0]
     assert x.n == 8 and x.sesgo == 1.0 and cl[(cl.estacion == "X") & (cl.clase_obs_ms == "> 6")].iloc[0].sesgo == -1.0
     assert set(dn.periodo) == {"Día (06-18 h)", "Noche (18-06 h)"} and dn.n.sum() == 48 and len(ci) == 24
+
+
+def test_caja_era5_cubre_d01():
+    from meteo import wrf
+    from meteo.config import Proyecto
+    # dominios reales medidos en geo_em.d01 (longitud mínima y máxima de las esquinas)
+    for lat, lon, lo_min, lo_max in [(-36.588, -64.276, -74.26, -54.29), (20.937, -89.658, -97.85, -81.47),
+                                     (-23.445, -70.445, -78.84, -62.05), (-6.787, -79.828, -87.17, -72.49)]:
+        (n, w, s_, e), m = wrf.caja_era5(Proyecto("x", lat, lon, 2025, id="x"))
+        assert w <= lo_min - 0.5 and e >= lo_max + 0.5, (lat, w, e)
+    assert wrf.caja_era5(Proyecto("x", 7.16, -73.29, 2025, id="x"))[1] == 10   # trópico: igual que antes (reutiliza descargas)
