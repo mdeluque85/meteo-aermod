@@ -170,10 +170,16 @@ VAR_SFC = ["10m_u_component_of_wind", "10m_v_component_of_wind", "2m_temperature
            "volumetric_soil_water_layer_2", "volumetric_soil_water_layer_3", "volumetric_soil_water_layer_4"]
 
 
-def periodos_era5(anio):
-    per = [(anio - 1, 12, [31])]
-    per += [(anio, m, list(range(1, calendar.monthrange(anio, m)[1] + 1))) for m in range(1, 13)]
-    per += [(anio + 1, 1, [1])]
+def periodos_era5(anio, meses=None):
+    """Meses de ERA5 a descargar. Año completo: los 12 meses más el 31-dic anterior y el 1-ene siguiente.
+    Prueba de pocos meses: solo esos meses y los vecinos completos (el día de ajuste y el cierre en hora local caen en ellos;
+    se bajan completos para que otro proyecto del mismo año pueda reutilizarlos)."""
+    todos = lambda m: list(range(1, calendar.monthrange(anio, m)[1] + 1))
+    meses = sorted(set(meses or range(1, 13)))
+    usar = sorted({x for m in meses for x in (m - 1, m, m + 1) if 1 <= x <= 12})
+    per = [(anio - 1, 12, [31])] if 1 in meses else []
+    per += [(anio, m, todos(m)) for m in usar]
+    per += [(anio + 1, 1, [1])] if 12 in meses else []
     return per
 
 
@@ -189,10 +195,10 @@ def descargar_era5(p, log, avance):
         raise RuntimeError("Falta la clave de Copernicus: guárdala en la página Configuración de la app")
     os.environ["CDSAPI_RC"] = str(CDSAPI_RC)
     d = carpeta_era5(p); d.mkdir(parents=True, exist_ok=True)
-    if not list(d.glob("*")): espacio(d, 30, "la descarga de ERA5 (unos 25 GB)")
+    if not list(d.glob("*")): espacio(d, 30 if len(p.meses) > 3 else 10, "la descarga de ERA5 (unos 25 GB por año completo)")
     area = [round(p.lat + 10), round(p.lon - 10), round(p.lat - 10), round(p.lon + 10)]   # N, W, S, E
     c = cdsapi.Client(quiet=True)
-    per = periodos_era5(p.anio); tareas = [(a, m, ds, t) for a, m, ds in per for t in ("pl", "sfc")]
+    per = periodos_era5(p.anio, p.meses); tareas = [(a, m, ds, t) for a, m, ds in per for t in ("pl", "sfc")]
     for k, (a, m, dias, tipo) in enumerate(tareas):
         f = d / f"era5_{tipo}_{a}-{m:02d}.grib"
         if not (f.exists() and f.stat().st_size > 0):

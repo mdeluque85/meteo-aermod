@@ -25,6 +25,8 @@ def test_periodos():
     per = wrf.periodos_wrf(2024)
     assert len(per) == 12 and per[0][1].isoformat() == "2023-12-31" and per[-1][3] == 6
     assert len(wrf.periodos_era5(2024)) == 14
+    assert [(a, m, len(d)) for a, m, d in wrf.periodos_era5(2025, [5])] == [(2025, 4, 30), (2025, 5, 31), (2025, 6, 30)]
+    assert wrf.periodos_era5(2025, [1])[0] == (2024, 12, [31]) and wrf.periodos_era5(2025, [12])[-1] == (2026, 1, [1])
 
 
 def test_id():
