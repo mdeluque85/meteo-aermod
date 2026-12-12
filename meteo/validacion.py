@@ -50,11 +50,28 @@ def _rango_mes(anio, m):
     return ini, fin
 
 
+def _sondear(p, e, log):
+    """Variables con datos del año en una estación: pide un solo registro de un mes (enero y, si está vacío, julio).
+
+    Las consultas de un mes responden en menos de un segundo, aun cuando la estación no tiene datos; las de todo el
+    año (o los conteos) recorren millones de filas y en datos.gov.co pueden tardar minutos o vencerse."""
+    for var, ds in DATASETS.items():
+        for m in (1, 7):
+            ini, fin = _rango_mes(p.anio, m)
+            q = urllib.parse.urlencode({"$select": "fechaobservacion", "$limit": 1, "$where": f"codigoestacion = '{e['cod_original']}' AND "
+                                        f"fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"})
+            try:
+                if json.loads(_get(f"{DOM}/resource/{ds}.json?{q}", intentos=2, timeout=60)):
+                    e["variables"].append(var); break
+            except Exception as ex:
+                with open(log, "a") as fh: fh.write(f"IDEAM {e['codigo']} {var}: {ex}\n")
+    return e
+
+
 def estaciones(p, log):
     """Estaciones automáticas del catálogo del IDEAM dentro del radio que tienen datos del año, por variable.
-    No se usan conteos (count(*) sobre todo el año se vence en datos.gov.co): se pide un solo registro por
-    estación y variable, que responde en segundos."""
-    ini, fin = f"{p.anio}-01-01T05:00:00", f"{p.anio + 1}-01-01T05:00:00"
+    Se sondean en paralelo, de la más cercana a la más lejana, hasta reunir MAX_ESTACIONES con datos."""
+    from concurrent.futures import ThreadPoolExecutor
     cat = json.loads(_get(f"{DOM}/resource/hp9r-jxuu.json?$limit=50000"))
     cand, vistos = [], set()
     for r in cat:
@@ -65,39 +82,39 @@ def estaciones(p, log):
             vistos.add(cod)
             cand.append(dict(codigo=cod.lstrip("0"), cod_original=cod, nombre=str(r.get("nombre", cod)).title(), lat=la, lon=lo,
                              altitud=r.get("altitud"), municipio=r.get("municipio"), dist_km=round(d, 1), variables=[]))
-    con = 0
-    for e in sorted(cand, key=lambda e: e["dist_km"]):
-        if con >= MAX_ESTACIONES: break
-        for var, ds in DATASETS.items():
-            q = urllib.parse.urlencode({"$select": "fechaobservacion", "$limit": 1, "$where": f"codigoestacion = '{e['cod_original']}' AND "
-                                        f"fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"})
-            try:
-                if json.loads(_get(f"{DOM}/resource/{ds}.json?{q}", intentos=3, timeout=60)): e["variables"].append(var)
-            except Exception as ex:
-                with open(log, "a") as fh: fh.write(f"IDEAM {e['codigo']} {var}: {ex}\n")
-        con += bool(e["variables"])
-    return sorted([e for e in cand if e["variables"]], key=lambda e: e["dist_km"])
+    cand.sort(key=lambda e: e["dist_km"])
+    con = []
+    with ThreadPoolExecutor(8) as ex:
+        for i in range(0, len(cand), 16):                    # tandas de 16: se detiene al reunir suficientes
+            con += [e for e in ex.map(lambda e: _sondear(p, e, log), cand[i:i + 16]) if e["variables"]]
+            if len(con) >= MAX_ESTACIONES: break
+    return sorted(con, key=lambda e: e["dist_km"])[:MAX_ESTACIONES]
+
+
+def _mes(p, est, var, m, log):
+    ini, fin = _rango_mes(p.anio, m)
+    where = f"codigoestacion = '{est['cod_original']}' AND fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"
+    filas, off = [], 0
+    while True:
+        q = urllib.parse.urlencode({"$select": "fechaobservacion,valorobservado,codigosensor", "$where": where,
+                                    "$order": "fechaobservacion", "$limit": 50000, "$offset": off})
+        try:
+            parte = json.loads(_get(f"{DOM}/resource/{DATASETS[var]}.json?{q}", intentos=3, timeout=90))
+        except Exception as ex:
+            if log:
+                with open(log, "a") as fh: fh.write(f"IDEAM {est['codigo']} {var} mes {m}: {ex}\n")
+            break
+        filas += parte
+        if len(parte) < 50000: break
+        off += 50000
+    return filas
 
 
 def serie_horaria(p, est, var, log=None):
-    """Serie horaria local del año, descargada mes a mes (consultas pequeñas que no se vencen)."""
-    filas = []
-    for m in range(1, 13):
-        ini, fin = _rango_mes(p.anio, m)
-        where = f"codigoestacion = '{est['cod_original']}' AND fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"
-        off = 0
-        while True:
-            q = urllib.parse.urlencode({"$select": "fechaobservacion,valorobservado,codigosensor", "$where": where,
-                                        "$order": "fechaobservacion", "$limit": 50000, "$offset": off})
-            try:
-                parte = json.loads(_get(f"{DOM}/resource/{DATASETS[var]}.json?{q}", intentos=3, timeout=90))
-            except Exception as ex:
-                if log:
-                    with open(log, "a") as fh: fh.write(f"IDEAM {est['codigo']} {var} mes {m}: {ex}\n")
-                break
-            filas += parte
-            if len(parte) < 50000: break
-            off += 50000
+    """Serie horaria local del año, descargada mes a mes (consultas pequeñas que no se vencen), seis meses a la vez."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(6) as ex:
+        filas = [r for parte in ex.map(lambda m: _mes(p, est, var, m, log), range(1, 13)) for r in parte]
     if not filas:
         return None
     d = pd.DataFrame(filas); d["t"] = pd.to_datetime(d.fechaobservacion); d["v"] = pd.to_numeric(d.valorobservado, errors="coerce")

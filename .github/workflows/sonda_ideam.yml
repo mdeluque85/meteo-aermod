@@ -1,0 +1,27 @@
+name: Sonda IDEAM
+on:
+  push:
+    paths: [".github/workflows/sonda_ideam.yml", "meteo/validacion.py"]
+jobs:
+  sonda:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - name: Tiempo de busqueda y descarga IDEAM (Lebrija 2025)
+        run: |
+          python - <<'PY'
+          import time
+          from meteo import validacion as V
+          from meteo.config import Proyecto
+          p = Proyecto("Lebrija", 7.15832, -73.28821, 2025, id="leb", radio_km=60)
+          t = time.time(); est = V.estaciones(p, "/tmp/log.txt")
+          print(f"busqueda: {time.time()-t:.0f} s, {len(est)} estaciones")
+          for e in est: print(" ", e["codigo"], e["nombre"], e["dist_km"], e["variables"])
+          t = time.time(); s = V.serie_horaria(p, est[0], "temperatura", "/tmp/log.txt")
+          print(f"serie temperatura {est[0]['nombre']}: {time.time()-t:.0f} s, horas {int(s.notna().sum())}, media {s.mean():.2f}")
+          import os; print(open("/tmp/log.txt").read()[:2000] if os.path.exists("/tmp/log.txt") else "sin errores")
+          PY
