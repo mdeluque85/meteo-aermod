@@ -36,7 +36,7 @@ reg = region.info(lat, lon)
 dentro = bool(reg["pais"])
 if dentro:
     import pydeck as pdk
-    fuente_val = "NOAA GHCNh (aeropuertos y estaciones sinópticas)"
+    fuente_val = "IDEAM (y NOAA GHCNh de respaldo)" if reg["pais"] == "COL" else "NOAA GHCNh (aeropuertos y estaciones sinópticas)"
     st.success(f"**{region.nombre_pais(reg['pais'])}** · zona horaria {reg['tz']} (hora estándar UTC{reg['utc']:+g}) · "
                f"coordenadas planas {region.nombre_crs(reg['epsg'])} · validación con {fuente_val}")
     st.pydeck_chart(pdk.Deck(map_provider="carto", map_style="light",
@@ -53,8 +53,8 @@ anio = c1.selectbox("Año a modelar", list(range(anio_max, 2014, -1)), help="ERA
 nucleos = c2.slider("Núcleos del equipo para WRF", 1, max(os.cpu_count() or 4, 2), min(6, os.cpu_count() or 4),
                     help="Más núcleos = más rápido. Deja al menos 1 o 2 libres para usar el computador.")
 validar = c3.checkbox("Validar con estaciones meteorológicas", value=True)
-radio = st.slider("Radio de búsqueda de estaciones (km)", 20, 200, 100,
-                  help="Las estaciones de NOAA GHCNh son sobre todo aeropuertos: conviene un radio amplio.") if validar else 100
+radio = st.slider("Radio de búsqueda de estaciones (km)", 20, 200, 60 if reg.get("pais") == "COL" else 100,
+                  help="En Colombia se usan las estaciones del IDEAM (red densa). En los demás países, las de NOAA GHCNh, que son sobre todo aeropuertos: conviene un radio amplio.") if validar else 60
 obs_arch, obs_hora = None, "local"
 if validar:
     with st.expander("Validar también con datos propios (opcional)"):

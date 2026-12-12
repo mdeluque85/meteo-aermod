@@ -1,20 +1,22 @@
 """Validación del WRF con estaciones meteorológicas cercanas al proyecto.
 
-Fuente única en todos los países: NOAA GHCNh (Global Historical Climatology Network hourly, NCEI; módulo ghcnh),
-que reemplazó a NOAA ISD y reúne los reportes horarios de aeropuertos y estaciones sinópticas de los servicios
-meteorológicos nacionales, con control de calidad homogéneo y actualización diaria.
-Si el usuario carga un CSV propio (módulo propios), esas estaciones se suman a las de GHCNh.
-1. Busca las estaciones con archivo del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
-2. Descarga el archivo anual de cada estación y lo lleva a valores horarios en hora estándar local.
+Fuentes: en Colombia, estaciones automáticas del IDEAM (datos.gov.co, descarga mes a mes); en los demás países, y en
+Colombia si el IDEAM no tiene estaciones en el radio, NOAA GHCNh (Global Historical Climatology Network hourly, NCEI;
+módulo ghcnh), que reemplazó a NOAA ISD y reúne los reportes horarios de aeropuertos y estaciones sinópticas.
+Si el usuario carga un CSV propio (módulo propios), esas estaciones se suman a las oficiales.
+1. Busca las estaciones con datos del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
+2. Descarga las series y las lleva a valores horarios en hora estándar local.
 3. Extrae el WRF (d02) en la celda de cada estación y del proyecto.
 4. Calcula sesgo, error absoluto, RMSE, IOA y r, y los compara con los criterios de desempeño
    para terreno simple y para terreno complejo o costero.
 """
-import glob, json, math, time, urllib.request
+import glob, json, math, time, urllib.parse, urllib.request
 from pathlib import Path
 import numpy as np, pandas as pd, netCDF4 as nc
 from . import ghcnh, propios
 
+DOM = "https://www.datos.gov.co"
+DATASETS = {"temperatura": "sbwg-7ju4", "humedad": "uext-mhny", "vel_viento": "sgfv-3yp8", "dir_viento": "kiw7-v9ta"}
 CRITERIOS = {   # variable: (simple, complejo)
     "T": (dict(sesgo=0.5, error=2.0, ioa=0.8), dict(sesgo=2.0, error=3.5)),
     "VV": (dict(sesgo=0.5, rmse=2.0, ioa=0.6), dict(sesgo=1.5, rmse=2.5)),
@@ -39,6 +41,71 @@ def _km(a, b, c, d):
     p1, p2 = math.radians(a), math.radians(c)
     x = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(d - b) / 2) ** 2
     return 12742 * math.asin(math.sqrt(x))
+
+
+def _rango_mes(anio, m):
+    """Mes local en UTC (datos.gov.co publica en UTC; Colombia es UTC-5)."""
+    ini = f"{anio}-{m:02d}-01T05:00:00"
+    fin = f"{anio}-{m + 1:02d}-01T05:00:00" if m < 12 else f"{anio + 1}-01-01T05:00:00"
+    return ini, fin
+
+
+def estaciones(p, log):
+    """Estaciones automáticas del catálogo del IDEAM dentro del radio que tienen datos del año, por variable.
+    No se usan conteos (count(*) sobre todo el año se vence en datos.gov.co): se pide un solo registro por
+    estación y variable, que responde en segundos."""
+    ini, fin = f"{p.anio}-01-01T05:00:00", f"{p.anio + 1}-01-01T05:00:00"
+    cat = json.loads(_get(f"{DOM}/resource/hp9r-jxuu.json?$limit=50000"))
+    cand, vistos = [], set()
+    for r in cat:
+        try: la, lo = float(r["latitud"]), float(r["longitud"])
+        except (KeyError, ValueError): continue
+        d = _km(p.lat, p.lon, la, lo); cod = str(r.get("codigo", ""))
+        if d <= p.radio_km and "auto" in str(r.get("tecnologia", "")).lower() and cod not in vistos:
+            vistos.add(cod)
+            cand.append(dict(codigo=cod.lstrip("0"), cod_original=cod, nombre=str(r.get("nombre", cod)).title(), lat=la, lon=lo,
+                             altitud=r.get("altitud"), municipio=r.get("municipio"), dist_km=round(d, 1), variables=[]))
+    con = 0
+    for e in sorted(cand, key=lambda e: e["dist_km"]):
+        if con >= MAX_ESTACIONES: break
+        for var, ds in DATASETS.items():
+            q = urllib.parse.urlencode({"$select": "fechaobservacion", "$limit": 1, "$where": f"codigoestacion = '{e['cod_original']}' AND "
+                                        f"fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"})
+            try:
+                if json.loads(_get(f"{DOM}/resource/{ds}.json?{q}", intentos=3, timeout=60)): e["variables"].append(var)
+            except Exception as ex:
+                with open(log, "a") as fh: fh.write(f"IDEAM {e['codigo']} {var}: {ex}\n")
+        con += bool(e["variables"])
+    return sorted([e for e in cand if e["variables"]], key=lambda e: e["dist_km"])
+
+
+def serie_horaria(p, est, var, log=None):
+    """Serie horaria local del año, descargada mes a mes (consultas pequeñas que no se vencen)."""
+    filas = []
+    for m in range(1, 13):
+        ini, fin = _rango_mes(p.anio, m)
+        where = f"codigoestacion = '{est['cod_original']}' AND fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"
+        off = 0
+        while True:
+            q = urllib.parse.urlencode({"$select": "fechaobservacion,valorobservado,codigosensor", "$where": where,
+                                        "$order": "fechaobservacion", "$limit": 50000, "$offset": off})
+            try:
+                parte = json.loads(_get(f"{DOM}/resource/{DATASETS[var]}.json?{q}", intentos=3, timeout=90))
+            except Exception as ex:
+                if log:
+                    with open(log, "a") as fh: fh.write(f"IDEAM {est['codigo']} {var} mes {m}: {ex}\n")
+                break
+            filas += parte
+            if len(parte) < 50000: break
+            off += 50000
+    if not filas:
+        return None
+    d = pd.DataFrame(filas); d["t"] = pd.to_datetime(d.fechaobservacion); d["v"] = pd.to_numeric(d.valorobservado, errors="coerce")
+    sen = d.codigosensor.value_counts().index[0]; d = d[d.codigosensor == sen].set_index("t").sort_index()
+    h = d.v.resample("1h").first() if var == "dir_viento" else d.v.resample("1h").mean()
+    # datos.gov.co publica las fechas del IDEAM en UTC (máxima temperatura a las 19 h): se llevan a hora local UTC-5
+    h.index = h.index - pd.Timedelta(hours=5)
+    return h.reindex(pd.date_range(f"{p.anio}-01-01", f"{p.anio}-12-31 23:00", freq="1h"))
 
 
 def extraer_wrf(wrfout, puntos, utc=-5):
@@ -79,7 +146,15 @@ def _escribir(log, txt):
 
 
 def _oficiales(p, salida, log):
-    """Estaciones de NOAA GHCNh con datos del año dentro del radio."""
+    """IDEAM en Colombia; NOAA GHCNh en los demás países y en Colombia si el IDEAM no tiene estaciones."""
+    if p.pais == "COL":
+        try:
+            est = estaciones(p, log)
+        except Exception as ex:
+            est = []; _escribir(log, f"IDEAM: {ex}")
+        for e in est: e["fuente"] = "IDEAM"
+        if est: return est
+        _escribir(log, "Sin estaciones del IDEAM: se usan las de NOAA GHCNh")
     try:
         est = ghcnh.estaciones(p.lat, p.lon, p.anio, p.radio_km, lambda u: _get(u, intentos=3, timeout=300),
                                cache=DATOS_CACHE() / "ghcnh", maximo=MAX_ESTACIONES)
@@ -105,7 +180,7 @@ def buscar_estaciones(p, salida, log):
 
 
 def fuente_txt(est):
-    """'de NOAA GHCNh', 'del usuario' o 'de NOAA GHCNh y del usuario' (proyectos antiguos: IDEAM, INMET, DMC, SMN o ISD)."""
+    """'del IDEAM', 'de NOAA GHCNh', 'del usuario' o combinaciones como 'del IDEAM y del usuario'."""
     f = sorted({e.get("fuente", "IDEAM") for e in est})
     art = {"IDEAM": "del IDEAM", "NOAA ISD": "de NOAA ISD", "NOAA GHCNh": "de NOAA GHCNh", "INMET": "del INMET", "DMC": "de la DMC", "SMN": "del SMN", "datos del usuario": "del usuario"}
     return " y ".join(art.get(x, f"de {x}") for x in f) or "de NOAA GHCNh"
@@ -121,6 +196,15 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
     COL_OBS = {"temperatura": "T", "humedad": "HR", "vel_viento": "VV", "dir_viento": "DV"}
     obs, filas = {}, []
     for k, e in enumerate(est):
+        if e.get("fuente", "IDEAM") == "IDEAM":
+            for var in e["variables"]:
+                try:
+                    s = serie_horaria(p, e, var, log)
+                except Exception as ex:
+                    _escribir(log, f"IDEAM {e['codigo']} {var}: {ex}"); continue
+                if s is not None: obs[(e["codigo"], var)] = s
+            avance(0.5 + 0.4 * (k + 1) / max(len(est), 1), f"Estación {e['nombre']}")
+            continue
         try:
             if e.get("fuente") == "datos del usuario":
                 H = propios.serie(p.obs_propias, e, p.anio, p.utc, p.obs_hora)
