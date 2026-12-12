@@ -2,7 +2,8 @@
 
 Fuentes: en Colombia, estaciones automáticas del IDEAM (datos.gov.co); en Brasil, las del INMET (módulo inmet); en Chile, las de la DMC con la
 cuenta del usuario (módulo dmc); en Argentina, las del SMN (módulo smn);
-en los demás países, o si la fuente nacional no responde, NOAA ISD (aeropuertos y sinópticas, módulo isd).
+en los demás países, o si la fuente nacional no responde, NOAA GHCNh (aeropuertos y sinópticas, módulo ghcnh), que reemplazó a
+NOAA ISD; ISD (módulo isd, copia congelada en AWS hasta octubre de 2025) queda solo de respaldo si GHCNh no tiene estaciones.
 Si el usuario carga un CSV propio (módulo propios), esas estaciones se suman a las oficiales.
 1. Busca las estaciones con datos del año dentro del radio (temperatura, humedad, velocidad y dirección del viento).
 2. Descarga las series mes a mes y las lleva a valores horarios.
@@ -13,7 +14,7 @@ Si el usuario carga un CSV propio (módulo propios), esas estaciones se suman a 
 import glob, json, math, time, urllib.parse, urllib.request
 from pathlib import Path
 import numpy as np, pandas as pd, netCDF4 as nc
-from . import isd, inmet, propios, dmc, smn
+from . import ghcnh, isd, inmet, propios, dmc, smn
 
 DOM = "https://www.datos.gov.co"
 DATASETS = {"temperatura": "sbwg-7ju4", "humedad": "uext-mhny", "vel_viento": "sgfv-3yp8", "dir_viento": "kiw7-v9ta"}
@@ -146,7 +147,7 @@ def _escribir(log, txt):
 
 
 def _oficiales(p, salida, log):
-    """Fuente oficial del país (IDEAM en Colombia, INMET en Brasil) y NOAA ISD en los demás o como respaldo."""
+    """Fuente oficial del país (IDEAM, INMET, DMC, SMN) y NOAA GHCNh en los demás o como respaldo."""
     if p.pais == "COL":
         try:
             est = estaciones(p, log)
@@ -154,37 +155,48 @@ def _oficiales(p, salida, log):
             est = []; _escribir(log, f"IDEAM: {ex}")
         for e in est: e["fuente"] = "IDEAM"
         if est: return est
-        _escribir(log, "Sin estaciones del IDEAM: se usan las de NOAA ISD")
+        _escribir(log, "Sin estaciones del IDEAM: se usan las de NOAA GHCNh")
     if p.pais == "CHL":
         cred = dmc.credenciales(_config_dir())
         if not cred:
-            _escribir(log, "Chile: sin cuenta de la DMC en Configuración; se usan las estaciones de NOAA ISD")
+            _escribir(log, "Chile: sin cuenta de la DMC en Configuración; se usan las estaciones de NOAA GHCNh")
         else:
             try:
                 est = dmc.estaciones(p.lat, p.lon, p.radio_km, lambda u: _get(u, intentos=3, timeout=120), cred, MAX_ESTACIONES)
                 if est: return est
-                _escribir(log, "Sin estaciones de la DMC en el radio: se usan las de NOAA ISD")
+                _escribir(log, "Sin estaciones de la DMC en el radio: se usan las de NOAA GHCNh")
             except Exception as ex:
-                _escribir(log, f"{ex}; se usan las de NOAA ISD")
+                _escribir(log, f"{ex}; se usan las de NOAA GHCNh")
     if p.pais == "ARG":
         try:
             est = smn.estaciones(p.lat, p.lon, p.radio_km, lambda u: _get(u, intentos=3, timeout=120), DATOS_CACHE(), MAX_ESTACIONES)
             if est: return est
-            _escribir(log, "Sin estaciones del SMN en el radio: se usan las de NOAA ISD")
+            _escribir(log, "Sin estaciones del SMN en el radio: se usan las de NOAA GHCNh")
         except Exception as ex:
-            _escribir(log, f"SMN: {ex}; se usan las de NOAA ISD")
+            _escribir(log, f"SMN: {ex}; se usan las de NOAA GHCNh")
     if p.pais == "BRA":
         try:
             z = inmet.zip_anual(p.anio, lambda u: _get(u, intentos=3, timeout=600), DATOS_CACHE())
             est = inmet.estaciones(p.lat, p.lon, p.anio, p.radio_km, z, MAX_ESTACIONES)
             if est: return est
-            _escribir(log, "Sin estaciones del INMET en el radio: se usan las de NOAA ISD")
+            _escribir(log, "Sin estaciones del INMET en el radio: se usan las de NOAA GHCNh")
         except Exception as ex:
-            _escribir(log, f"INMET: {ex}; se usan las de NOAA ISD")
+            _escribir(log, f"INMET: {ex}; se usan las de NOAA GHCNh")
     try:
-        return isd.estaciones(p.lat, p.lon, p.anio, p.radio_km, _get, cache=Path(salida) / "isd", maximo=MAX_ESTACIONES)
+        est = ghcnh.estaciones(p.lat, p.lon, p.anio, p.radio_km, lambda u: _get(u, intentos=3, timeout=300),
+                               cache=DATOS_CACHE() / "ghcnh", maximo=MAX_ESTACIONES)
+        if est: return est
+        _escribir(log, "Sin estaciones de NOAA GHCNh con datos del año en el radio")
     except Exception as ex:
-        _escribir(log, f"NOAA ISD: {ex}"); return []
+        _escribir(log, f"NOAA GHCNh: {ex}")
+    if p.anio <= 2025:                  # ISD ya no se actualiza: copia en AWS hasta octubre de 2025
+        try:
+            est = isd.estaciones(p.lat, p.lon, p.anio, p.radio_km, _get, cache=Path(salida) / "isd", maximo=MAX_ESTACIONES)
+            if est: _escribir(log, "Se usan estaciones de NOAA ISD (archivo histórico, sin actualizar desde octubre de 2025)")
+            return est
+        except Exception as ex:
+            _escribir(log, f"NOAA ISD: {ex}")
+    return []
 
 
 def _config_dir():
@@ -208,9 +220,9 @@ def buscar_estaciones(p, salida, log):
 
 
 def fuente_txt(est):
-    """'del IDEAM', 'de NOAA ISD' o 'del IDEAM y de NOAA ISD'."""
+    """'del IDEAM', 'de NOAA GHCNh' o 'del IDEAM y de NOAA GHCNh'."""
     f = sorted({e.get("fuente", "IDEAM") for e in est})
-    art = {"IDEAM": "del IDEAM", "NOAA ISD": "de NOAA ISD", "INMET": "del INMET", "DMC": "de la DMC", "SMN": "del SMN", "datos del usuario": "del usuario"}
+    art = {"IDEAM": "del IDEAM", "NOAA ISD": "de NOAA ISD", "NOAA GHCNh": "de NOAA GHCNh", "INMET": "del INMET", "DMC": "de la DMC", "SMN": "del SMN", "datos del usuario": "del usuario"}
     return " y ".join(art.get(x, f"de {x}") for x in f) or "del IDEAM"
 
 
@@ -228,9 +240,11 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
         avance(0.5, "Descargando los archivos horarios diarios del SMN")
         datos_smn = smn.anio(p.anio, lambda u: _get(u, intentos=2, timeout=60), DATOS_CACHE())
     for k, e in enumerate(est):
-        if e.get("fuente") in ("NOAA ISD", "INMET", "DMC", "SMN", "datos del usuario"):
+        if e.get("fuente") in ("NOAA GHCNh", "NOAA ISD", "INMET", "DMC", "SMN", "datos del usuario"):
             try:
-                if e["fuente"] == "NOAA ISD":
+                if e["fuente"] == "NOAA GHCNh":
+                    H = ghcnh.serie(e, p.anio, p.utc, lambda u: _get(u, intentos=3, timeout=300), DATOS_CACHE() / "ghcnh")
+                elif e["fuente"] == "NOAA ISD":
                     H = isd.serie(e, p.anio, p.utc, _get, Path(salida) / "isd")
                 elif e["fuente"] == "SMN":
                     H = smn.serie(e, datos_smn, p.anio, p.utc)
@@ -293,7 +307,7 @@ def validar(p, wrfout, salida, log, avance=lambda *a: None):
 
 def nombre_excel(p, est):
     f = {e.get("fuente", "IDEAM") for e in est}
-    tag = {frozenset({"IDEAM"}): "IDEAM", frozenset({"NOAA ISD"}): "ISD", frozenset({"INMET"}): "INMET", frozenset({"DMC"}): "DMC", frozenset({"SMN"}): "SMN"}.get(frozenset(f), "estaciones")
+    tag = {frozenset({"IDEAM"}): "IDEAM", frozenset({"NOAA GHCNh"}): "GHCNh", frozenset({"NOAA ISD"}): "ISD", frozenset({"INMET"}): "INMET", frozenset({"DMC"}): "DMC", frozenset({"SMN"}): "SMN"}.get(frozenset(f), "estaciones")
     return f"Validacion_WRF_{tag}_{p.anio}.xlsx"
 
 

@@ -12,20 +12,20 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt pytest
       - run: pytest -q tests
-      - name: Prueba con red de NOAA ISD (Lima, aeropuerto Jorge Chávez)
+      - name: Prueba con red de NOAA GHCNh (Bucaramanga 2025 y Ciudad de México 2026) y respaldo ISD (Lima 2025)
         continue-on-error: true
         run: |
           python - <<'PY'
-          from meteo import isd, validacion as V
-          est = isd.estaciones(-12.05, -77.04, 2024, 30, V._get, cache="/tmp/isd")
-          print([(e["codigo"], e["nombre"], e["dist_km"]) for e in est])
-          for u in isd.URL_DATOS:
-              try:
-                  raw = V._get(u.format(anio=2024, id=est[0]["cod_original"]), intentos=1); print(u, len(raw), repr(raw[:200]))
-              except Exception as ex:
-                  print(u, ex)
-          h = isd.serie(est[0], 2024, -5, V._get, "/tmp/isd")
-          print(h.describe().round(2)); assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
+          from meteo import ghcnh, isd, validacion as V
+          for lat, lon, anio, utc in [(7.158, -73.288, 2025, -5), (19.43, -99.13, 2026, -6)]:
+              est = ghcnh.estaciones(lat, lon, anio, 60, V._get, cache="/tmp/ghcnh")
+              print([(e["codigo"], e["nombre"], e["dist_km"], e["icao"]) for e in est])
+              h = ghcnh.serie(est[0], anio, utc, V._get, "/tmp/ghcnh")
+              print(h.describe().round(2)); print("horas con T:", h["T"].notna().sum(), "ultima:", h["T"].last_valid_index())
+              assert h["T"].notna().sum() > 4000 and h["VV"].notna().sum() > 4000
+          print("Lima 2025 en GHCNh:", [(e["codigo"], e["dist_km"]) for e in ghcnh.estaciones(-12.05, -77.04, 2025, 60, V._get, cache="/tmp/ghcnh")])
+          est = isd.estaciones(-12.05, -77.04, 2025, 60, V._get, cache="/tmp/isd")
+          h = isd.serie(est[0], 2025, -5, V._get, "/tmp/isd"); print("ISD Lima 2025 horas con T:", h["T"].notna().sum(), h["T"].last_valid_index())
           PY
       - name: Prueba con red del INMET (São Paulo, 2024)
         continue-on-error: true

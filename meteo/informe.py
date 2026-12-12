@@ -1,5 +1,5 @@
 """Informe meteorológico (Word) con la misma estructura de la sección de meteorología del anexo del modelo de Santo Tomás:
-WRF, MMIF y AERMET, parámetros de superficie, caracterización del año y validación con estaciones (IDEAM, INMET, NOAA ISD o datos propios), con mapas y gráficas."""
+WRF, MMIF y AERMET, parámetros de superficie, caracterización del año y validación con estaciones (IDEAM, INMET, DMC, SMN, NOAA GHCNh o datos propios), con mapas y gráficas."""
 import json
 from pathlib import Path
 import pandas as pd
@@ -56,7 +56,7 @@ def generar(p, fig_dir, sup, aer, val, salida, map_dir=None, estaciones=None):
     from .wrf import proyeccion
     est_ = estaciones or []
     from .validacion import fuente_txt
-    ftxt = fuente_txt(est_) if est_ else {"COL": "del IDEAM", "BRA": "del INMET", "CHL": "de la DMC", "ARG": "del SMN"}.get(p.pais, "de NOAA ISD")
+    ftxt = fuente_txt(est_) if est_ else {"COL": "del IDEAM", "BRA": "del INMET", "CHL": "de la DMC", "ARG": "del SMN"}.get(p.pais, "de NOAA GHCNh")
     fuente_ideam = f"{CONS}, con datos horarios {ftxt}."
     lat_txt = f"{_n(abs(p.lat), 4)}° {'N' if p.lat >= 0 else 'S'}; {_n(abs(p.lon), 4)}° {'W' if p.lon < 0 else 'E'}"
     lat3 = f"{_n(abs(p.lat), 3)}° {'N' if p.lat >= 0 else 'S'}; {_n(abs(p.lon), 3)}° {'W' if p.lon < 0 else 'E'}"

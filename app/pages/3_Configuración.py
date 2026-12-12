@@ -25,7 +25,7 @@ if st.button("Guardar clave", disabled=not clave.strip()):
 st.subheader("Cuenta de la Dirección Meteorológica de Chile (opcional)")
 st.markdown("""
 Solo para proyectos en Chile: con ella la validación usa las estaciones automáticas de la DMC (datos cada 15 minutos)
-en lugar de las de aeropuertos de NOAA ISD.
+en lugar de las de aeropuertos de NOAA GHCNh.
 1. Regístrate gratis en el [Portal de Servicios Climáticos](https://climatologia.meteochile.gob.cl/application/usuario/loginUsuario)
    y confirma el correo.
 2. Copia la clave personal (token) de los servicios web que te envían al confirmar la cuenta.

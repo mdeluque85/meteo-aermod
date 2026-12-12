@@ -1,3 +1,4 @@
+import numpy as np
 """Pruebas rápidas sin WRF: coordenadas, plantillas, periodos y superficie."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -83,6 +84,26 @@ def test_isd_lectura():
     h = isd.leer(csv, -5)
     assert h.loc["2025-01-01 00:00", "T"] == 21.5 and h.loc["2025-01-01 00:00", "VV"] == 4.1 and h.loc["2025-01-01 00:00", "DV"] == 180
     assert h.loc["2025-01-01 01:00", "VV"] == 0.0 and h["T"].isna().sum() == 1
+
+
+def test_ghcnh_lectura_y_listado():
+    from meteo import ghcnh
+    cab = ("STATION|Station_name|DATE|Year|Month|Day|Hour|Minute|LATITUDE|LONGITUDE|ELEVATION|temperature|temperature_Measurement_Code|"
+           "temperature_Quality_Code|dew_point_temperature|dew_point_temperature_Quality_Code|relative_humidity|relative_humidity_Quality_Code|"
+           "relative_humidity_Measurement_Code|wind_speed|wind_speed_Measurement_Code|wind_speed_Quality_Code|wind_direction|"
+           "wind_direction_Measurement_Code|wind_direction_Quality_Code\n")
+    filas = ["COI0000SKBG|PALONEGRO|2025-01-01T05:00:00|2025|01|01|05|00|7.1|-73.2|1189|21.5||1|18.0|1|81||D|4.1|N|1|180|N|1",
+             "COI0000SKBG|PALONEGRO|2025-01-01T05:20:00|2025|01|01|05|20|7.1|-73.2|1189|30.0||1|18.0|1|50||D|8.0|N|1|200|N|1",
+             "COI0000SKBG|PALONEGRO|2025-01-01T06:00:00|2025|01|01|06|00|7.1|-73.2|1189|25.0||3|18.0|1|||D|0.0|C|1|999|C|1",
+             "COI0000SKBG|PALONEGRO|2025-01-01T07:00:00|2025|01|01|07|00|7.1|-73.2|1189|20.0||f|18.0|1|90||D|2.0|V|1|999|V|1"]
+    h = ghcnh.leer((cab + "\n".join(filas) + "\n").encode(), -5)
+    assert h.loc["2025-01-01 00:00", "T"] == 21.5 and h.loc["2025-01-01 00:00", "VV"] == 4.1 and h.loc["2025-01-01 00:00", "DV"] == 180
+    assert np.isnan(h.loc["2025-01-01 01:00", "T"]) and h.loc["2025-01-01 01:00", "VV"] == 0.0 and np.isnan(h.loc["2025-01-01 01:00", "DV"])
+    assert np.isnan(h.loc["2025-01-01 01:00", "HR"])                 # sin HR reportada y sin T válida para calcularla
+    assert np.isnan(h.loc["2025-01-01 02:00", "T"]) and np.isnan(h.loc["2025-01-01 02:00", "DV"]) and h.loc["2025-01-01 02:00", "VV"] == 2.0
+    xml = (b"<ListBucketResult><Contents><Key>hourly/access/by-year/2025/psv/GHCNh_COI0000SKBG_2025.psv</Key><Size>4000000</Size></Contents>"
+           b"<Contents><Key>hourly/access/by-year/2025/psv/GHCNh_COU084027-1_2025.psv</Key><Size>900</Size></Contents></ListBucketResult>")
+    assert ghcnh.con_archivo(2025, ["CO"], lambda u: xml) == {"COI0000SKBG": 4000000, "COU084027-1": 900}
 
 
 def test_inmet_lectura(tmp_path):

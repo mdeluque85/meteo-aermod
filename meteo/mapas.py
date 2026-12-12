@@ -9,7 +9,7 @@ Mapas del proyecto:
   mapa_punto_wrf.png     punto de extracción y celda de 6 km del dominio d02
   mapa_dominios_wrf.png  dominios d01 (18 km) y d02 (6 km)
   mapa_coberturas.png    coberturas usadas en los parámetros de superficie (1 km y 10 x 10 km, 12 sectores)
-  mapa_estaciones.png    estaciones (IDEAM o NOAA ISD) usadas en la validación
+  mapa_estaciones.png    estaciones (IDEAM, INMET, DMC, SMN o NOAA GHCNh) usadas en la validación
 """
 import warnings; warnings.filterwarnings("ignore")
 import hashlib, io, math, os, textwrap

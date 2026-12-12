@@ -37,11 +37,11 @@ dentro = bool(reg["pais"])
 if dentro:
     import pydeck as pdk
     from meteo import dmc as _dmc
-    fuente_val = {"COL": "IDEAM (y NOAA ISD de respaldo)", "BRA": "INMET (y NOAA ISD de respaldo)",
-                  "CHL": "DMC (y NOAA ISD de respaldo)" if _dmc.credenciales(CDSAPI_RC.parent)
-                         else "NOAA ISD (guarda tu cuenta de la DMC en Configuración para usar sus estaciones)",
-                  "ARG": "SMN (y NOAA ISD de respaldo)"}.get(
-        reg["pais"], "NOAA ISD (aeropuertos y estaciones sinópticas)")
+    fuente_val = {"COL": "IDEAM (y NOAA GHCNh de respaldo)", "BRA": "INMET (y NOAA GHCNh de respaldo)",
+                  "CHL": "DMC (y NOAA GHCNh de respaldo)" if _dmc.credenciales(CDSAPI_RC.parent)
+                         else "NOAA GHCNh (guarda tu cuenta de la DMC en Configuración para usar sus estaciones)",
+                  "ARG": "SMN (y NOAA GHCNh de respaldo)"}.get(
+        reg["pais"], "NOAA GHCNh (aeropuertos y estaciones sinópticas)")
     st.success(f"**{region.nombre_pais(reg['pais'])}** · zona horaria {reg['tz']} (hora estándar UTC{reg['utc']:+g}) · "
                f"coordenadas planas {region.nombre_crs(reg['epsg'])} · validación con {fuente_val}")
     st.pydeck_chart(pdk.Deck(map_provider="carto", map_style="light",
@@ -59,7 +59,7 @@ nucleos = c2.slider("Núcleos del equipo para WRF", 1, max(os.cpu_count() or 4, 
                     help="Más núcleos = más rápido. Deja al menos 1 o 2 libres para usar el computador.")
 validar = c3.checkbox("Validar con estaciones meteorológicas", value=True)
 radio = st.slider("Radio de búsqueda de estaciones (km)", 20, 150, 60 if reg.get("pais") in ("COL", "BRA", "CHL", "ARG") else 100,
-                  help="Donde se usa NOAA ISD las estaciones son sobre todo aeropuertos: conviene un radio mayor.") if validar else 60
+                  help="Donde se usa NOAA GHCNh las estaciones son sobre todo aeropuertos: conviene un radio mayor.") if validar else 60
 obs_arch, obs_hora = None, "local"
 if validar:
     with st.expander("Validar también con datos propios (opcional)"):
