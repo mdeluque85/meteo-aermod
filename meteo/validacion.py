@@ -68,10 +68,26 @@ def _sondear(p, e, log):
     return e
 
 
-def estaciones(p, log):
+def _conteos(p, codigos, ds):
+    """Registros del año por estación en un dataset, con una sola consulta agrupada (unos segundos para cien estaciones)."""
+    ini, fin = f"{p.anio}-01-01T05:00:00", f"{p.anio + 1}-01-01T05:00:00"
+    out = {}
+    for i in range(0, len(codigos), 150):
+        lista = ",".join(f"'{c}'" for c in codigos[i:i + 150])
+        q = urllib.parse.urlencode({"$select": "codigoestacion, count(*) AS n", "$group": "codigoestacion", "$limit": 5000,
+                                    "$where": f"codigoestacion in ({lista}) AND fechaobservacion >= '{ini}' AND fechaobservacion < '{fin}'"})
+        for r in json.loads(_get(f"{DOM}/resource/{ds}.json?{q}", intentos=3, timeout=180)):
+            out[str(r["codigoestacion"])] = int(r["n"])
+    return out
+
+
+def estaciones(p, log, minimo=2000):
     """Estaciones automáticas del catálogo del IDEAM dentro del radio que tienen datos del año, por variable.
-    Se sondean en paralelo, de la más cercana a la más lejana, hasta reunir MAX_ESTACIONES con datos."""
-    from concurrent.futures import ThreadPoolExecutor
+
+    Una consulta agrupada por variable cuenta los registros del año de todas las estaciones candidatas a la vez
+    (en el radio suele haber decenas de estaciones del catálogo sin datos). Se exige un mínimo de registros
+    (unos tres meses de datos horarios) y se toman las MAX_ESTACIONES más cercanas. Si la consulta agrupada
+    falla, se sondea estación por estación (un mes de muestra, en paralelo)."""
     cat = json.loads(_get(f"{DOM}/resource/hp9r-jxuu.json?$limit=50000"))
     cand, vistos = [], set()
     for r in cat:
@@ -83,11 +99,22 @@ def estaciones(p, log):
             cand.append(dict(codigo=cod.lstrip("0"), cod_original=cod, nombre=str(r.get("nombre", cod)).title(), lat=la, lon=lo,
                              altitud=r.get("altitud"), municipio=r.get("municipio"), dist_km=round(d, 1), variables=[]))
     cand.sort(key=lambda e: e["dist_km"])
-    con = []
-    with ThreadPoolExecutor(8) as ex:
-        for i in range(0, len(cand), 16):                    # tandas de 16: se detiene al reunir suficientes
-            con += [e for e in ex.map(lambda e: _sondear(p, e, log), cand[i:i + 16]) if e["variables"]]
-            if len(con) >= MAX_ESTACIONES: break
+    if not cand: return []
+    try:
+        cods = [e["cod_original"] for e in cand]
+        for var, ds in DATASETS.items():
+            n = _conteos(p, cods, ds)
+            for e in cand:
+                if n.get(e["cod_original"], 0) >= minimo: e["variables"].append(var)
+        con = [e for e in cand if e["variables"]]
+    except Exception as ex:
+        _escribir(log, f"IDEAM: la consulta agrupada falló ({ex}); se sondea estación por estación")
+        from concurrent.futures import ThreadPoolExecutor
+        con = []
+        with ThreadPoolExecutor(8) as pool:
+            for i in range(0, len(cand), 16):
+                con += [e for e in pool.map(lambda e: _sondear(p, e, log), cand[i:i + 16]) if e["variables"]]
+                if len(con) >= MAX_ESTACIONES: break
     return sorted(con, key=lambda e: e["dist_km"])[:MAX_ESTACIONES]
 
 
