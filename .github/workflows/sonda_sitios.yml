@@ -27,9 +27,9 @@ jobs:
               return dict(cv=100*h.VV.notna().mean(), cd=100*ok_d.mean(), ct=100*h["T"].notna().mean(),
                           cvn=100*h.VV[n].notna().mean(), cdn=100*ok_d[n].mean(), vm=h.VV.mean(), vmax=h.VV.max(), nu=h.VV.nunique(),
                           calm=100*(h.VV==0).mean())
-          for pais, pref, utc in [("Peru", "PE", -5), ("Brasil", "BR", -3)]:
+          for pais, pref, utc in [("Peru", "PE", -5)]:
               hay = ghcnh.con_archivo(2025, [pref], get)
-              C = L[L.GHCN_ID.isin([k for k, s in hay.items() if s > 2_000_000])].copy()
+              C = L[L.GHCN_ID.isin([k for k, s in hay.items() if s > 300_000])].copy()
               print(f"\n##### {pais}: {len(C)} estaciones con archivo 2025 > 2 MB", flush=True)
               res = {}
               for r in C.itertuples():
@@ -45,7 +45,7 @@ jobs:
                   v = R[(R.index != r.name) & R.ok85 & ((R.lat - r.lat).abs() < dlat) & ((R.lon - r.lon).abs() < dlon)]
                   return len(v), ", ".join(f"{x.nombre.strip()[:16]}({x.vm:.1f})" for _, x in v.iterrows())
               R[["vecinos", "lista"]] = R.apply(lambda r: pd.Series(vecinos(r)), axis=1)
-              top = R[(R[["cv","cd","ct","cvn","cdn"]].min(axis=1) >= 98) & R.vm.between(1.5, 7) & (R.nu >= 8)].sort_values(["vecinos","elev"], ascending=[False, True])
+              top = R.sort_values("cv", ascending=False)
               pd.set_option("display.width", 250); pd.set_option("display.max_colwidth", 90)
-              print(top[["nombre","lat","lon","elev","cv","cd","ct","cvn","cdn","vm","vmax","calm","vecinos","lista"]].round(1).head(25).to_string(), flush=True)
+              print(top[["nombre","lat","lon","elev","cv","cd","ct","cvn","cdn","vm","vmax","calm","vecinos","lista"]].round(1).head(40).to_string(), flush=True)
           PY
