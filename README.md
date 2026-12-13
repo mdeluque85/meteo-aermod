@@ -1,7 +1,7 @@
 # meteo-aermod
 
 **Meteorología para AERMOD en Latinoamérica y el Caribe, sin línea de comandos.**
-Herramienta interna de SERUANS ENVIRONMENT S.A.S. Repositorio privado.
+Desarrollada por SERUANS ENVIRONMENT S.A.S. Repositorio público: https://github.com/mdeluque85/meteo-aermod. Manual de usuario (ejemplo para Argentina) en el anexo del artículo.
 
 Se abre en el navegador, se escriben el nombre y las coordenadas del proyecto, se le da **Correr** y entrega el año
 meteorológico listo para AERMOD (`.SFC` y `.PFL`), con gráficas, validación con estaciones (IDEAM en Colombia, NOAA GHCNh en los demás países, y datos propios del usuario) e informe en Word.
