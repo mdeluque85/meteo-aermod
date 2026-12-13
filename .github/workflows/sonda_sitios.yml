@@ -1,0 +1,51 @@
+name: Sonda sitios GHCNh
+on:
+  push:
+    paths: [".github/workflows/sonda_sitios.yml"]
+jobs:
+  sonda:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pandas numpy requests
+      - name: Candidatos Peru y Brasil
+        run: |
+          python - <<'PY'
+          import pandas as pd, numpy as np, requests, io, math, re, sys
+          sys.path.insert(0, ".")
+          from meteo import ghcnh
+          get = lambda u: requests.get(u, timeout=300).content
+          L = ghcnh._lista(get, None)
+          MAYO = pd.date_range("2025-05-01", "2025-05-31 23:00", freq="1h")
+          def stats(gid, utc):
+              b = get(ghcnh.URL_DATOS.format(anio=2025, id=gid))
+              if not b[:200].lstrip().startswith(b"STATION"): return None
+              h = ghcnh.leer(b, 0).reindex(MAYO)
+              loc = (MAYO + pd.Timedelta(hours=utc)).hour; n = (loc < 6) | (loc >= 18)
+              ok_d = h.DV.notna() | (h.VV == 0)
+              return dict(cv=100*h.VV.notna().mean(), cd=100*ok_d.mean(), ct=100*h["T"].notna().mean(),
+                          cvn=100*h.VV[n].notna().mean(), cdn=100*ok_d[n].mean(), vm=h.VV.mean(), vmax=h.VV.max(), nu=h.VV.nunique(),
+                          calm=100*(h.VV==0).mean())
+          for pais, pref, utc in [("Peru", "PE", -5), ("Brasil", "BR", -3)]:
+              hay = ghcnh.con_archivo(2025, [pref], get)
+              C = L[L.GHCN_ID.isin([k for k, s in hay.items() if s > 2_000_000])].copy()
+              print(f"\n##### {pais}: {len(C)} estaciones con archivo 2025 > 2 MB", flush=True)
+              res = {}
+              for r in C.itertuples():
+                  try: s = stats(r.GHCN_ID, utc)
+                  except Exception as ex: s = None
+                  if s: res[r.GHCN_ID] = dict(nombre=str(r.NAME)[:28], lat=r.lat, lon=r.lon, elev=float(r.ELEVATION), **s)
+              R = pd.DataFrame(res).T
+              for c in ["lat","lon","elev","cv","cd","ct","cvn","cdn","vm","vmax","nu","calm"]: R[c] = R[c].astype(float)
+              buena = (R[["cv","cd","ct","cvn","cdn"]].min(axis=1) >= 85) & (R.vm.between(0.8, 9)) & (R.nu >= 8)
+              R["ok85"] = buena
+              def vecinos(r):
+                  dlat = 1.4; dlon = 1.4 / math.cos(math.radians(r.lat))
+                  v = R[(R.index != r.name) & R.ok85 & ((R.lat - r.lat).abs() < dlat) & ((R.lon - r.lon).abs() < dlon)]
+                  return len(v), ", ".join(f"{x.nombre.strip()[:16]}({x.vm:.1f})" for _, x in v.iterrows())
+              R[["vecinos", "lista"]] = R.apply(lambda r: pd.Series(vecinos(r)), axis=1)
+              top = R[(R[["cv","cd","ct","cvn","cdn"]].min(axis=1) >= 98) & R.vm.between(1.5, 7) & (R.nu >= 8)].sort_values(["vecinos","elev"], ascending=[False, True])
+              pd.set_option("display.width", 250); pd.set_option("display.max_colwidth", 90)
+              print(top[["nombre","lat","lon","elev","cv","cd","ct","cvn","cdn","vm","vmax","calm","vecinos","lista"]].round(1).head(25).to_string(), flush=True)
+          PY
