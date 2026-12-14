@@ -11,12 +11,12 @@ if not proy:
     st.info("Todavía no hay proyectos. Crea uno en **Nuevo proyecto**.")
 for p, e in proy:
     est = GENERAL.get(e["general"], e["general"])
-    hechas = sum(v["estado"] == "ok" for v in e["etapas"].values())
+    hechas = sum(v.get("estado") == "ok" for v in e.get("etapas", {}).values())
     with st.expander(f"**{p.nombre}** · {p.anio} · {est} · {hechas}/{len(ETAPAS)} etapas", expanded=e["general"] in ("corriendo", "error")):
         c1, c2 = st.columns([2, 1])
         with c1:
             for k, nom in ETAPAS:
-                v = e["etapas"][k]
+                v = e.get("etapas", {}).get(k, {"estado": "pendiente"})
                 txt = f"{ICONO.get(v['estado'], '⬜')} **{nom}**"
                 if v.get("mensaje"): txt += f" — {v['mensaje']}"
                 st.markdown(txt)
